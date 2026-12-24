@@ -115,8 +115,9 @@ fun LessonsSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val modeLabel = if (item.isNotebookMode) "Notebook" else "Board"
                                 Text(
-                                    text = "${item.lessonId} · ${item.stepCount} steps · ${item.audioFileCount} audio",
+                                    text = "$modeLabel · ${item.stepCount} steps · ${item.audioFileCount} audio · ${item.lessonId}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colorScheme.onSurfaceVariant,
                                     maxLines = 1,

@@ -29,6 +29,7 @@ import com.romit.liveboardtutor.data.TutorUiState
 import com.romit.liveboardtutor.player.TutorController
 import com.romit.liveboardtutor.ui.components.BridgeSettingsSheet
 import com.romit.liveboardtutor.ui.components.LessonsSheet
+import com.romit.liveboardtutor.ui.components.NotebookPageView
 import com.romit.liveboardtutor.ui.components.PlaybackDock
 import com.romit.liveboardtutor.ui.components.TopStatusBar
 import com.romit.liveboardtutor.ui.components.WhiteboardCanvas
@@ -113,23 +114,42 @@ fun TutorScreen(
 
                 HorizontalDivider(color = colorScheme.outlineVariant)
 
-                WhiteboardCanvas(
-                    lessonId = uiState.lesson?.lessonId,
-                    previousElements = uiState.previousCompletedElements,
-                    step = uiState.currentStep,
-                    stepProgress = uiState.stepProgress,
-                    currentPositionMs = uiState.currentPositionMs,
-                    durationMs = uiState.durationMs,
-                    isPlaying = uiState.isPlaying,
-                    isDwelling = uiState.isDwelling,
-                    clockRevision = uiState.clockRevision,
-                    clockProvider = { controller.clockAnchor },
-                    diagramsFolderUri = diagramsFolderUri,
-                    repository = repository,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = boardPad, vertical = boardPad),
-                )
+                if (uiState.lesson?.isNotebookMode == true) {
+                    NotebookPageView(
+                        lesson = uiState.lesson,
+                        currentStepIndex = uiState.currentStepIndex,
+                        currentPositionMs = uiState.currentPositionMs,
+                        durationMs = uiState.durationMs,
+                        isPlaying = uiState.isPlaying,
+                        isDwelling = uiState.isDwelling,
+                        clockRevision = uiState.clockRevision,
+                        clockProvider = { controller.clockAnchor },
+                        diagramsFolderUri = diagramsFolderUri,
+                        repository = repository,
+                        compactMode = compactMode,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = boardPad, vertical = boardPad),
+                    )
+                } else {
+                    WhiteboardCanvas(
+                        lessonId = uiState.lesson?.lessonId,
+                        previousElements = uiState.previousCompletedElements,
+                        step = uiState.currentStep,
+                        stepProgress = uiState.stepProgress,
+                        currentPositionMs = uiState.currentPositionMs,
+                        durationMs = uiState.durationMs,
+                        isPlaying = uiState.isPlaying,
+                        isDwelling = uiState.isDwelling,
+                        clockRevision = uiState.clockRevision,
+                        clockProvider = { controller.clockAnchor },
+                        diagramsFolderUri = diagramsFolderUri,
+                        repository = repository,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = boardPad, vertical = boardPad),
+                    )
+                }
 
                 HorizontalDivider(color = colorScheme.outlineVariant)
 

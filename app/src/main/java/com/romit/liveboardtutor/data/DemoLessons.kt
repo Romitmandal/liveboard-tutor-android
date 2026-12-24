@@ -4,6 +4,193 @@ object DemoLessons {
     const val PHOTOSYNTHESIS_ID = "photosynthesis_demo"
     const val PHOTOSYNTHESIS_VERSION = 2
 
+    const val DIGESTION_NOTEBOOK_ID = "human_digestion_notebook_demo"
+    const val DIGESTION_NOTEBOOK_VERSION = 1
+
+    /**
+     * Built-in v1.4.0 Living Notebook demo showcasing all 8 block types, ruled notebook paper,
+     * Hinglish + Devanagari typography (Kalam + Atkinson Hyperlegible), line-by-line reveal,
+     * and graceful NCERT diagram placeholder when ScienceDiagrams is not yet linked.
+     */
+    val DIGESTION_NOTEBOOK_JSON = """
+        {
+          "lessonId": "human_digestion_notebook_demo",
+          "demoVersion": 1,
+          "notebookVersion": 1,
+          "title": "Life Processes: Human Digestion (Notebook)",
+          "dwellMs": 800,
+          "steps": [
+            {
+              "id": "nb_step_1",
+              "label": "Intro & Mouth",
+              "narration": "Aaj hum पाचन (Digestion) samjhenge: mouth me Salivary Amylase starch ko simple sugar me todta hai.",
+              "durationMs": 9200,
+              "dwellMs": 800,
+              "words": [
+                {"w": "Aaj", "startMs": 0, "endMs": 420},
+                {"w": "hum", "startMs": 420, "endMs": 760},
+                {"w": "पाचन", "startMs": 760, "endMs": 1350},
+                {"w": "(Digestion)", "startMs": 1350, "endMs": 2050},
+                {"w": "samjhenge:", "startMs": 2050, "endMs": 2850},
+                {"w": "mouth", "startMs": 2950, "endMs": 3450},
+                {"w": "me", "startMs": 3450, "endMs": 3800},
+                {"w": "Salivary", "startMs": 3850, "endMs": 4650},
+                {"w": "Amylase", "startMs": 4650, "endMs": 5450},
+                {"w": "starch", "startMs": 5500, "endMs": 6150},
+                {"w": "ko", "startMs": 6150, "endMs": 6500},
+                {"w": "simple", "startMs": 6550, "endMs": 7150},
+                {"w": "sugar", "startMs": 7150, "endMs": 7750},
+                {"w": "me", "startMs": 7750, "endMs": 8100},
+                {"w": "todta", "startMs": 8100, "endMs": 8600},
+                {"w": "hai.", "startMs": 8600, "endMs": 9050}
+              ],
+              "blocks": [
+                {
+                  "id": "nb_h1",
+                  "type": "heading",
+                  "text": "मानव पाचन तंत्र (Human Digestion)",
+                  "color": "#2F5D8C",
+                  "startFrac": 0.0,
+                  "endFrac": 0.24
+                },
+                {
+                  "id": "nb_def1",
+                  "type": "definition",
+                  "term": "पाचन (Digestion)",
+                  "text": "Complex food molecules ko simple, absorbable nutrients me todne ki process — biological catalysts yaani एंजाइम (Enzymes) ki madad se.",
+                  "startFrac": 0.20,
+                  "endFrac": 0.48
+                },
+                {
+                  "id": "nb_p1",
+                  "type": "paragraph",
+                  "text": "Buccal cavity (mouth) me chewing surface area badhati hai aur saliva food ko geela karta hai taaki swallowing aasan ho.",
+                  "startFrac": 0.46,
+                  "endFrac": 0.68
+                },
+                {
+                  "id": "nb_hl1",
+                  "type": "highlightNote",
+                  "text": "Salivary Amylase (Ptyalin): Starch → Maltose (simple sugar) yahin mouth me start ho jata hai!",
+                  "speechAnchor": {"startWord": "Salivary", "endWord": "hai."},
+                  "startFrac": 0.64,
+                  "endFrac": 0.98
+                }
+              ]
+            },
+            {
+              "id": "nb_step_2",
+              "label": "Stomach & Diagram",
+              "narration": "अमाशय (Stomach) me HCl, पेप्सीन aur Mucus teen milkar proteins ka digestion karte hain.",
+              "durationMs": 9600,
+              "dwellMs": 800,
+              "words": [
+                {"w": "अमाशय", "startMs": 0, "endMs": 700},
+                {"w": "(Stomach)", "startMs": 700, "endMs": 1400},
+                {"w": "me", "startMs": 1400, "endMs": 1750},
+                {"w": "HCl,", "startMs": 1800, "endMs": 2450},
+                {"w": "पेप्सीन", "startMs": 2550, "endMs": 3350},
+                {"w": "aur", "startMs": 3350, "endMs": 3700},
+                {"w": "Mucus", "startMs": 3750, "endMs": 4450},
+                {"w": "teen", "startMs": 4500, "endMs": 5000},
+                {"w": "milkar", "startMs": 5000, "endMs": 5700},
+                {"w": "proteins", "startMs": 5750, "endMs": 6650},
+                {"w": "ka", "startMs": 6650, "endMs": 7000},
+                {"w": "digestion", "startMs": 7050, "endMs": 7950},
+                {"w": "karte", "startMs": 7950, "endMs": 8650},
+                {"w": "hain.", "startMs": 8650, "endMs": 9400}
+              ],
+              "blocks": [
+                {
+                  "id": "nb_sub1",
+                  "type": "subheading",
+                  "text": "1. अमाशय (Stomach) — Gastric Glands",
+                  "color": "#3F7554",
+                  "startFrac": 0.0,
+                  "endFrac": 0.18
+                },
+                {
+                  "id": "nb_bl1",
+                  "type": "bulletList",
+                  "items": [
+                    {"id": "b1", "text": "HCl (Hydrochloric acid): Acidic medium banata hai jo pepsin ko activate karta hai aur germs maarta hai.", "speechAnchor": {"startWord": "HCl,"}},
+                    {"id": "b2", "text": "पेप्सीन (Pepsin): Sirf acidic medium me proteins ko peptides me todta hai.", "speechAnchor": {"startWord": "पेप्सीन"}},
+                    {"id": "b3", "text": "Mucus: Stomach ki inner lining ko HCl se damage hone se bachata hai.", "speechAnchor": {"startWord": "Mucus"}}
+                  ],
+                  "startFrac": 0.14,
+                  "endFrac": 0.62
+                },
+                {
+                  "id": "nb_diag1",
+                  "type": "diagram",
+                  "imagePath": "fig5_6_human_alimentary_canal.jpeg",
+                  "caption": "Fig 5.6 — Human Alimentary Canal (NCERT Class 10)",
+                  "aspectRatio": 1.32,
+                  "startFrac": 0.56,
+                  "endFrac": 0.96
+                }
+              ]
+            },
+            {
+              "id": "nb_step_3",
+              "label": "Small Intestine",
+              "narration": "Small Intestine me complete digestion hota hai aur विली (Villi) nutrients absorb karti hain. Board Exam trap yaad rakhna!",
+              "durationMs": 9000,
+              "dwellMs": 800,
+              "words": [
+                {"w": "Small", "startMs": 0, "endMs": 520},
+                {"w": "Intestine", "startMs": 520, "endMs": 1220},
+                {"w": "me", "startMs": 1220, "endMs": 1520},
+                {"w": "complete", "startMs": 1550, "endMs": 2250},
+                {"w": "digestion", "startMs": 2250, "endMs": 3050},
+                {"w": "hota", "startMs": 3050, "endMs": 3450},
+                {"w": "hai", "startMs": 3450, "endMs": 3800},
+                {"w": "aur", "startMs": 3800, "endMs": 4100},
+                {"w": "विली", "startMs": 4150, "endMs": 4700},
+                {"w": "(Villi)", "startMs": 4700, "endMs": 5300},
+                {"w": "nutrients", "startMs": 5350, "endMs": 6100},
+                {"w": "absorb", "startMs": 6100, "endMs": 6700},
+                {"w": "karti", "startMs": 6700, "endMs": 7150},
+                {"w": "hain.", "startMs": 7150, "endMs": 7600},
+                {"w": "Board", "startMs": 7650, "endMs": 8050},
+                {"w": "Exam", "startMs": 8050, "endMs": 8450},
+                {"w": "trap!", "startMs": 8450, "endMs": 8900}
+              ],
+              "blocks": [
+                {
+                  "id": "nb_sub2",
+                  "type": "subheading",
+                  "text": "2. Small Intestine & Absorption",
+                  "color": "#2F5D8C",
+                  "startFrac": 0.0,
+                  "endFrac": 0.22
+                },
+                {
+                  "id": "nb_bl2",
+                  "type": "bulletList",
+                  "items": [
+                    "Bile juice (Liver se): Acidic food ko alkaline banata hai aur fat globules ko emulsify karta hai.",
+                    "Pancreatic enzymes: Trypsin (proteins) aur Lipase (emulsified fats) ko digest karte hain.",
+                    "विली / दीर्घरोम (Villi): Finger-like projections jo absorption surface area kai guna badha dete hain."
+                  ],
+                  "startFrac": 0.16,
+                  "endFrac": 0.68
+                },
+                {
+                  "id": "nb_trap1",
+                  "type": "examPoint",
+                  "term": "Board Exam Trap",
+                  "text": "Bile juice me KOI digestive enzyme nahi hota! Phir bhi fat digestion ke liye zaroori hai kyunki yeh emulsification + alkaline pH deta hai.",
+                  "speechAnchor": {"startWord": "Board"},
+                  "startFrac": 0.66,
+                  "endFrac": 0.98
+                }
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
+
     /**
      * Layered 3-step classroom demo board showcasing anti-LED matte palette colors,
      * open Kalam heading typography, speechAnchor + hybrid constant-pen-speed pacing,

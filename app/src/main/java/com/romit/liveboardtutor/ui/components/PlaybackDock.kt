@@ -48,8 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.romit.liveboardtutor.data.TimedWord
 import com.romit.liveboardtutor.data.TutorUiState
+import com.romit.liveboardtutor.data.formatStepChipLabel
 import com.romit.liveboardtutor.ui.AppIcons
 import com.romit.liveboardtutor.ui.theme.LocalBoardPalette
+import com.romit.liveboardtutor.ui.theme.UiFontFamily
 
 @Composable
 fun PlaybackDock(
@@ -131,11 +133,7 @@ fun PlaybackDock(
                             isActive -> colorScheme.primary
                             else -> colorScheme.outlineVariant
                         }
-                        val chipLabel = if (isDoubt) {
-                            "${idx + 1}. Doubt · ${step.label}"
-                        } else {
-                            "${idx + 1}. ${step.label}"
-                        }
+                        val chipLabel = formatStepChipLabel(idx, step.label, isDoubt)
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -171,9 +169,9 @@ fun PlaybackDock(
                         positionMs = uiState.currentPositionMs,
                         chunkSize = karaokeChunkSize,
                         activeColor = colorScheme.onSurface,
-                        activeBg = palette.highlighter.copy(alpha = palette.highlighterAlpha),
-                        spokenColor = colorScheme.onSurface.copy(alpha = 0.78f),
-                        upcomingColor = colorScheme.onSurfaceVariant.copy(alpha = 0.64f),
+                        activeBg = palette.highlighter.copy(alpha = if (palette.isDark) 0.24f else 0.34f),
+                        spokenColor = colorScheme.onSurface.copy(alpha = 0.80f),
+                        upcomingColor = colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
                     )
                 } else {
                     null
@@ -185,16 +183,18 @@ fun PlaybackDock(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .background(colorScheme.surfaceVariant.copy(alpha = 0.28f))
+                        .border(0.75.dp, palette.divider.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                         .clickable { showFullNarration = !showFullNarration }
-                        .padding(horizontal = 10.dp, vertical = if (compactMode) 4.dp else 6.dp),
+                        .padding(horizontal = 10.dp, vertical = if (compactMode) 4.dp else 5.dp),
                 ) {
                     if (karaokeText != null) {
                         Text(
                             text = karaokeText,
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = if (compactMode) 13.sp else 14.5.sp,
-                                lineHeight = if (compactMode) 18.sp else 20.sp,
+                                fontFamily = UiFontFamily,
+                                fontSize = if (compactMode) 12.5.sp else 14.sp,
+                                lineHeight = if (compactMode) 17.5.sp else 19.5.sp,
                             ),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -204,7 +204,9 @@ fun PlaybackDock(
                     } else {
                         Text(
                             text = currentStep.narration.ifBlank { uiState.audioNote ?: "No narration text" },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = UiFontFamily,
+                            ),
                             color = colorScheme.onSurface,
                             maxLines = if (showFullNarration) 6 else if (compactMode) 1 else 2,
                             overflow = TextOverflow.Ellipsis,

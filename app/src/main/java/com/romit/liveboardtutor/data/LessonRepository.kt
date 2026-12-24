@@ -38,10 +38,31 @@ class LessonRepository(private val context: Context) {
         return existing
     }
 
+    fun ensureNotebookDemoExists(): Lesson {
+        val demoDir = lessonDir(DemoLessons.DIGESTION_NOTEBOOK_ID)
+        val demoFile = File(demoDir, LESSON_FILE_NAME)
+        if (!demoFile.exists()) {
+            val demo = LessonParser.parseLesson(DemoLessons.DIGESTION_NOTEBOOK_JSON)
+            saveLesson(demo)
+            return demo
+        }
+        val existingJson = runCatching { JSONObject(demoFile.readText(Charsets.UTF_8)) }.getOrNull()
+        val storedVersion = existingJson?.optInt("demoVersion", 0) ?: 0
+        val existing = loadLesson(DemoLessons.DIGESTION_NOTEBOOK_ID)
+        val hasInsertedDoubt = existing?.steps?.any { it.isDoubt } == true
+        if (existing == null || (storedVersion < DemoLessons.DIGESTION_NOTEBOOK_VERSION && !hasInsertedDoubt)) {
+            val refreshed = LessonParser.parseLesson(DemoLessons.DIGESTION_NOTEBOOK_JSON)
+            saveLesson(refreshed)
+            return refreshed
+        }
+        return existing
+    }
+
     fun resetDemoLesson(): Lesson {
-        val demo = LessonParser.parseLesson(DemoLessons.PHOTOSYNTHESIS_JSON)
-        saveLesson(demo)
-        return demo
+        saveLesson(LessonParser.parseLesson(DemoLessons.PHOTOSYNTHESIS_JSON))
+        val notebookDemo = LessonParser.parseLesson(DemoLessons.DIGESTION_NOTEBOOK_JSON)
+        saveLesson(notebookDemo)
+        return notebookDemo
     }
 
     fun lessonDir(lessonId: String): File {
@@ -218,6 +239,7 @@ class LessonRepository(private val context: Context) {
                     stepCount = lesson.steps.size,
                     audioFileCount = audioCount,
                     updatedAtMs = lessonFile.lastModified(),
+                    isNotebookMode = lesson.isNotebookMode,
                 )
             )
         }
