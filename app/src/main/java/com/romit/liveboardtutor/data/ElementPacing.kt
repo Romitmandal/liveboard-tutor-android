@@ -157,8 +157,9 @@ object ElementPacing {
             ElementType.BOX, ElementType.CIRCLE, ElementType.ELLIPSE -> {
                 val pathLenDp = estimatePathLengthDp(element, boardWidthDp, boardHeightDp)
                 val naturalMs = (pathLenDp / BOX_PEN_SPEED_DP_PER_SEC) * 1000f
-                (0.6f * naturalMs + 0.4f * windowMs).roundToLong()
-                    .coerceIn(BOX_MIN_DURATION_MS, BOX_MAX_DURATION_MS)
+                val blended = 0.6f * naturalMs + 0.4f * windowMs
+                if (blended.isFinite()) blended.roundToLong().coerceIn(BOX_MIN_DURATION_MS, BOX_MAX_DURATION_MS)
+                else BOX_MIN_DURATION_MS
             }
 
             ElementType.ARROW,
@@ -169,20 +170,23 @@ object ElementPacing {
             -> {
                 val pathLenDp = estimatePathLengthDp(element, boardWidthDp, boardHeightDp)
                 val naturalMs = (pathLenDp / ARROW_PEN_SPEED_DP_PER_SEC) * 1000f
-                (0.6f * naturalMs + 0.4f * windowMs).roundToLong()
-                    .coerceIn(ARROW_MIN_DURATION_MS, ARROW_MAX_DURATION_MS)
+                val blended = 0.6f * naturalMs + 0.4f * windowMs
+                if (blended.isFinite()) blended.roundToLong().coerceIn(ARROW_MIN_DURATION_MS, ARROW_MAX_DURATION_MS)
+                else ARROW_MIN_DURATION_MS
             }
 
             ElementType.TEXT -> {
                 val charCount = element.text.orEmpty().length.coerceAtLeast(1)
                 val naturalMs = charCount * TEXT_MS_PER_CHAR
-                (0.6f * naturalMs + 0.4f * windowMs).roundToLong()
-                    .coerceIn(TEXT_MIN_DURATION_MS, TEXT_MAX_DURATION_MS)
+                val blended = 0.6f * naturalMs + 0.4f * windowMs
+                if (blended.isFinite()) blended.roundToLong().coerceIn(TEXT_MIN_DURATION_MS, TEXT_MAX_DURATION_MS)
+                else TEXT_MIN_DURATION_MS
             }
 
             ElementType.IMAGE -> {
-                (0.6f * IMAGE_NATURAL_DURATION_MS + 0.4f * windowMs).roundToLong()
-                    .coerceIn(IMAGE_MIN_DURATION_MS, IMAGE_MAX_DURATION_MS)
+                val blended = 0.6f * IMAGE_NATURAL_DURATION_MS + 0.4f * windowMs
+                if (blended.isFinite()) blended.roundToLong().coerceIn(IMAGE_MIN_DURATION_MS, IMAGE_MAX_DURATION_MS)
+                else IMAGE_MIN_DURATION_MS
             }
         }
 
@@ -373,31 +377,32 @@ object ElementPacing {
         boardWidthDp: Float,
         boardHeightDp: Float,
     ): Float {
-        val bw = boardWidthDp.coerceAtLeast(120f)
-        val bh = boardHeightDp.coerceAtLeast(100f)
+        val bw = boardWidthDp.takeIf { it.isFinite() }?.coerceAtLeast(120f) ?: 320f
+        val bh = boardHeightDp.takeIf { it.isFinite() }?.coerceAtLeast(100f) ?: 240f
+        fun fin(v: Float): Float = if (v.isFinite()) v else 0f
         return when (element.type) {
             ElementType.BOX -> {
-                val w = (element.w * bw).coerceAtLeast(16f)
-                val h = (element.h * bh).coerceAtLeast(16f)
+                val w = (fin(element.w) * bw).coerceAtLeast(16f)
+                val h = (fin(element.h) * bh).coerceAtLeast(16f)
                 2f * (w + h)
             }
             ElementType.CIRCLE -> {
-                val d = min(element.w * bw, element.h * bh).coerceAtLeast(16f)
+                val d = min(fin(element.w) * bw, fin(element.h) * bh).coerceAtLeast(16f)
                 (PI * d).toFloat()
             }
             ElementType.ELLIPSE -> {
-                val a = (element.w * bw * 0.5f).coerceAtLeast(8f)
-                val b = (element.h * bh * 0.5f).coerceAtLeast(8f)
+                val a = (fin(element.w) * bw * 0.5f).coerceAtLeast(8f)
+                val b = (fin(element.h) * bh * 0.5f).coerceAtLeast(8f)
                 (PI * (3f * (a + b) - sqrt(((3f * a + b) * (a + 3f * b)).coerceAtLeast(1f)))).toFloat()
             }
             ElementType.ARROW, ElementType.LINE, ElementType.UNDERLINE -> {
-                hypot((element.x2 - element.x1) * bw, (element.y2 - element.y1) * bh).coerceAtLeast(16f)
+                hypot((fin(element.x2) - fin(element.x1)) * bw, (fin(element.y2) - fin(element.y1)) * bh).coerceAtLeast(16f)
             }
             ElementType.HIGHLIGHT -> {
-                if (element.w > 0f && element.h > 0f) {
-                    (element.w * bw).coerceAtLeast(24f)
+                if (fin(element.w) > 0f && fin(element.h) > 0f) {
+                    (fin(element.w) * bw).coerceAtLeast(24f)
                 } else {
-                    hypot((element.x2 - element.x1) * bw, (element.y2 - element.y1) * bh).coerceAtLeast(24f)
+                    hypot((fin(element.x2) - fin(element.x1)) * bw, (fin(element.y2) - fin(element.y1)) * bh).coerceAtLeast(24f)
                 }
             }
             ElementType.PATH -> {
@@ -408,7 +413,7 @@ object ElementPacing {
                     for (i in 1 until element.points.size) {
                         val p0 = element.points[i - 1]
                         val p1 = element.points[i]
-                        sum += hypot((p1.x - p0.x) * bw, (p1.y - p0.y) * bh)
+                        sum += hypot((fin(p1.x) - fin(p0.x)) * bw, (fin(p1.y) - fin(p0.y)) * bh)
                     }
                     sum.coerceAtLeast(24f)
                 }

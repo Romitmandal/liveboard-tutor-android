@@ -274,7 +274,7 @@ fun TutorScreen(
                             }
                         },
                         onDoubleTapCenter = {
-                            if (uiState.lesson?.isNotebookMode != true && isCanvasZoomed) {
+                            if (isAnyManuallyZoomed) {
                                 resetViewTrigger++
                                 showGestureFeedback("View reset")
                                 if (controlsVisible) interactionNonce++

@@ -7,6 +7,9 @@ import android.provider.DocumentsContract
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -17,6 +20,15 @@ import java.io.InputStream
 class LessonRepository(private val context: Context) {
     private val lessonsRoot: File = File(context.filesDir, "lessons").apply { mkdirs() }
     val diagramsRoot: File = File(context.filesDir, "diagrams").apply { mkdirs() }
+
+    private val _mediaRevision = MutableStateFlow(0)
+    val mediaRevision: StateFlow<Int> = _mediaRevision.asStateFlow()
+
+    fun lessonExists(lessonId: String): Boolean {
+        val safeId = LessonParser.sanitizeLessonId(lessonId)
+        val file = File(File(lessonsRoot, safeId), LESSON_FILE_NAME)
+        return file.isFile && file.canRead()
+    }
 
     fun ensureDemoLessonExists(): Lesson {
         val demoDir = lessonDir(DemoLessons.PHOTOSYNTHESIS_ID)
@@ -83,9 +95,7 @@ class LessonRepository(private val context: Context) {
         val target = File(dir, LESSON_FILE_NAME)
         val tmp = File(dir, "$LESSON_FILE_NAME.tmp")
         tmp.writeText(lesson.rawJson, Charsets.UTF_8)
-        if (target.exists()) {
-            target.delete()
-        }
+        // POSIX rename replaces existing target atomically without deleting first
         if (!tmp.renameTo(target)) {
             target.writeText(lesson.rawJson, Charsets.UTF_8)
             tmp.delete()
@@ -127,10 +137,12 @@ class LessonRepository(private val context: Context) {
                     out.write(buf, 0, read)
                 }
             }
-            if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
+            }
+            if (IMAGE_EXTENSIONS.any { safeName.endsWith(it, ignoreCase = true) }) {
+                _mediaRevision.value = _mediaRevision.value + 1
             }
             return target
         } catch (t: Throwable) {
@@ -240,6 +252,7 @@ class LessonRepository(private val context: Context) {
                     audioFileCount = audioCount,
                     updatedAtMs = lessonFile.lastModified(),
                     isNotebookMode = lesson.isNotebookMode,
+                    dirName = dir.name,
                 )
             )
         }
@@ -256,27 +269,40 @@ class LessonRepository(private val context: Context) {
      * Resolves a media file inside filesDir/lessons/<lessonId>/, absolute/file:// path,
      * or the default filesDir/diagrams/ directory.
      */
-    fun resolveMediaFile(lessonId: String, rawRef: String?): File? {
+    fun resolveMediaFile(lessonId: String?, rawRef: String?): File? {
         if (rawRef.isNullOrBlank()) return null
         val cleaned = rawRef.trim().removePrefix("file://")
         if (cleaned.startsWith('/')) {
-            return File(cleaned).takeIf { it.isFile && it.canRead() }
+            // Confine absolute/file:// paths to app-owned filesDir/cacheDir
+            val candidate = runCatching { File(cleaned).canonicalFile }.getOrNull() ?: return null
+            val filesPrefix = context.filesDir.canonicalFile.path + File.separator
+            val cachePrefix = context.cacheDir.canonicalFile.path + File.separator
+            if (candidate.path.startsWith(filesPrefix) || candidate.path.startsWith(cachePrefix)) {
+                return candidate.takeIf { it.isFile && it.canRead() }
+            }
+            return null
         }
-        resolveInsideDir(lessonDir(lessonId), cleaned)?.let { return it }
+        if (!lessonId.isNullOrBlank()) {
+            val safeId = LessonParser.sanitizeLessonId(lessonId)
+            val existingLessonDir = File(lessonsRoot, safeId)
+            if (existingLessonDir.isDirectory) {
+                resolveInsideDir(existingLessonDir, cleaned)?.let { return it }
+            }
+        }
         resolveInsideDir(diagramsRoot, cleaned)?.let { return it }
         return null
     }
 
     /**
      * Resolves and decodes a downsampled ImageBitmap from:
-     * 1) filesDir/lessons/<lessonId>/<imagePath>
-     * 2) absolute/file:// path
+     * 1) filesDir/lessons/<lessonId>/<imagePath> (when lessonId is non-null)
+     * 2) app-confined absolute/file:// path
      * 3) content:// URI
      * 4) default filesDir/diagrams/<imagePath>
      * 5) user-selected SAF ScienceDiagrams tree URI
      */
     fun loadImageBitmap(
-        lessonId: String,
+        lessonId: String?,
         rawRef: String?,
         diagramsTreeUri: String?,
         maxDim: Int = 1024,
@@ -354,35 +380,7 @@ class LessonRepository(private val context: Context) {
     }
 
     fun countDiagramsInFolder(diagramsTreeUri: String?): Int {
-        if (diagramsTreeUri.isNullOrBlank()) {
-            return diagramsRoot.listFiles { f ->
-                f.isFile && IMAGE_EXTENSIONS.any { ext -> f.name.endsWith(ext, ignoreCase = true) }
-            }?.size ?: 0
-        }
-        return runCatching {
-            val treeUri = Uri.parse(diagramsTreeUri)
-            val docId = DocumentsContract.getTreeDocumentId(treeUri)
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-            var count = 0
-            context.contentResolver.query(
-                childrenUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                while (cursor.moveToNext()) {
-                    val name = cursor.getString(nameCol).orEmpty()
-                    val mime = cursor.getString(mimeCol).orEmpty()
-                    if (mime.startsWith("image/") || IMAGE_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
-                        count++
-                    }
-                }
-            }
-            count
-        }.getOrDefault(0)
+        return listAvailableDiagrams(diagramsTreeUri).size
     }
 
     private fun resolveInsideDir(dir: File, relative: String): File? {
@@ -441,7 +439,7 @@ class LessonRepository(private val context: Context) {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
         val opts = BitmapFactory.Options().apply {
             inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
-            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
         }
         BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
     }.getOrNull()
@@ -454,7 +452,7 @@ class LessonRepository(private val context: Context) {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
         val opts = BitmapFactory.Options().apply {
             inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
-            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
         }
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()

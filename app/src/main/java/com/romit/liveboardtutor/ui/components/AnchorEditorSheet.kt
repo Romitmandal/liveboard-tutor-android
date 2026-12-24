@@ -82,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
@@ -332,6 +333,8 @@ private fun DiagramAnchorCanvasEditor(
     var selectedAnchorIndex by remember { mutableIntStateOf(-1) }
     var pendingDraft by remember { mutableStateOf<PendingAnchorDraft?>(null) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
+    var saveMessageIsError by remember { mutableStateOf(false) }
+    var saveMessageIsWarn by remember { mutableStateOf(false) }
 
     val anchors = remember(diagramName) {
         mutableStateListOf<DiagramAnchor>().apply {
@@ -360,7 +363,7 @@ private fun DiagramAnchorCanvasEditor(
         loadFailed = false
         val decoded = withContext(Dispatchers.IO) {
             repository.loadImageBitmap(
-                lessonId = "_anchor_editor",
+                lessonId = null,
                 rawRef = diagramName,
                 diagramsTreeUri = diagramsFolderUri,
                 maxDim = 1280,
@@ -396,9 +399,13 @@ private fun DiagramAnchorCanvasEditor(
                     runCatching {
                         anchorStore.saveAnchors(diagramName, anchors.toList())
                         dirty = false
+                        saveMessageIsError = false
+                        saveMessageIsWarn = false
                         saveMessage = "Saved ${anchors.size} anchor(s)"
                         onSaved()
                     }.onFailure { err ->
+                        saveMessageIsError = true
+                        saveMessageIsWarn = false
                         saveMessage = "Save failed: ${err.message}"
                     }
                 },
@@ -467,7 +474,11 @@ private fun DiagramAnchorCanvasEditor(
             Text(
                 text = saveMessage.orEmpty(),
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.successGreen,
+                color = when {
+                    saveMessageIsError -> palette.warningTerracotta
+                    saveMessageIsWarn -> palette.warnStatus
+                    else -> palette.successGreen
+                },
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
             )
         }
@@ -763,8 +774,20 @@ private fun DiagramAnchorCanvasEditor(
                                 onClick = {
                                     pushUndoSnapshot()
                                     anchors.removeAt(idx)
-                                    if (selectedAnchorIndex == idx) selectedAnchorIndex = -1
+                                    selectedAnchorIndex = when {
+                                        selectedAnchorIndex == idx -> -1
+                                        idx < selectedAnchorIndex -> selectedAnchorIndex - 1
+                                        else -> selectedAnchorIndex
+                                    }
+                                    previewTargetIndex = when {
+                                        previewTargetIndex == idx -> -1
+                                        idx < previewTargetIndex -> previewTargetIndex - 1
+                                        else -> previewTargetIndex
+                                    }
                                     dirty = true
+                                    saveMessageIsError = false
+                                    saveMessageIsWarn = true
+                                    saveMessage = "Unsaved changes — tap Save to persist"
                                 },
                                 modifier = Modifier.size(22.dp),
                             ) {
@@ -809,6 +832,8 @@ private fun DiagramAnchorCanvasEditor(
                         selectedAnchorIndex = anchors.lastIndex
                     }
                     dirty = true
+                    saveMessageIsError = false
+                    saveMessageIsWarn = true
                     saveMessage = "Unsaved changes — tap Save to persist"
                 }
                 pendingDraft = null
@@ -835,8 +860,10 @@ private fun AnchorNamePromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Normalized center: (${"%.2f".format(draft.x)}, ${"%.2f".format(draft.y)})" +
-                        if (draft.w != null && draft.h != null) " · box ${"%.2f".format(draft.w)}×${"%.2f".format(draft.h)}" else "",
+                    text = "Normalized center: (${String.format(Locale.US, "%.2f", draft.x)}, ${String.format(Locale.US, "%.2f", draft.y)})" +
+                        if (draft.w != null && draft.h != null) {
+                            " · box ${String.format(Locale.US, "%.2f", draft.w)}×${String.format(Locale.US, "%.2f", draft.h)}"
+                        } else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

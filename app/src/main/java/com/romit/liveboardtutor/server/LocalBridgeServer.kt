@@ -9,6 +9,7 @@ import fi.iki.elonen.NanoHTTPD
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 class LocalBridgeServer(
     port: Int,
@@ -82,7 +83,7 @@ class LocalBridgeServer(
                             .put("error", "Unknown endpoint")
                             .put("method", method.name)
                             .put("path", uri)
-                            .put("endpoints", org.json.JSONArray(listOf("GET /ping", "GET /state", "POST /pause", "POST /draw", "POST /insert-step")))
+                            .put("endpoints", org.json.JSONArray(listOf("GET /ping", "GET /state", "POST /pause", "POST /resume", "POST /draw", "POST /insert-step", "POST /upload")))
                     )
                 }
             }
@@ -149,6 +150,9 @@ class LocalBridgeServer(
             throw IllegalArgumentException("Request body is empty")
         }
         val parsed = LessonParser.parseInsertStepPayload(body)
+        if (!repository.lessonExists(parsed.lessonId)) {
+            throw IllegalArgumentException("Lesson '${parsed.lessonId}' not found")
+        }
         val audioSaved = parsed.pendingAudioAsset?.let { asset ->
             repository.saveBase64Audio(parsed.lessonId, asset).name
         }
@@ -192,17 +196,18 @@ class LocalBridgeServer(
         }
         val filename = params["filename"]?.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("Missing query param: filename")
-        val rawBytes = readBodyBytes(session, MAX_ASSET_BYTES)
-        if (rawBytes.isEmpty()) {
-            throw IllegalArgumentException("Upload body is empty")
-        }
-        val saved = repository.saveAsset(
+        val saved = streamUploadToAsset(
+            session = session,
             lessonId = lessonId,
             rawFileName = filename,
-            input = ByteArrayInputStream(rawBytes),
-            maxBytes = MAX_ASSET_BYTES.toLong(),
+            maxBytes = MAX_ASSET_BYTES,
             toDiagramsDir = toDiagrams,
         )
+        val savedBytes = saved.length()
+        if (savedBytes <= 0L) {
+            saved.delete()
+            throw IllegalArgumentException("Upload body is empty")
+        }
         return jsonResponse(
             Response.Status.OK,
             JSONObject()
@@ -210,9 +215,89 @@ class LocalBridgeServer(
                 .put("target", if (toDiagrams) "diagrams" else "lesson")
                 .put("lessonId", lessonId?.let { LessonParser.sanitizeLessonId(it) } ?: "")
                 .put("filename", saved.name)
-                .put("bytes", rawBytes.size)
+                .put("bytes", savedBytes)
                 .put("savedPath", saved.absolutePath)
         )
+    }
+
+    /**
+     * Streams POST /upload directly to disk without pre-allocating a full 25 MB ByteArray in heap.
+     */
+    private fun streamUploadToAsset(
+        session: IHTTPSession,
+        lessonId: String?,
+        rawFileName: String,
+        maxBytes: Int,
+        toDiagramsDir: Boolean,
+    ): java.io.File {
+        val headers = session.headers
+        val contentLength = headers.entries
+            .firstOrNull { it.key.equals("content-length", ignoreCase = true) }
+            ?.value
+            ?.toLongOrNull()
+
+        if (contentLength != null) {
+            if (contentLength < 0L) throw IllegalArgumentException("Invalid Content-Length")
+            if (contentLength > maxBytes) {
+                throw IllegalArgumentException("Payload exceeds ${maxBytes / (1024 * 1024)} MB limit")
+            }
+            if (contentLength == 0L) {
+                throw IllegalArgumentException("Upload body is empty")
+            }
+            val bounded = BoundedInputStream(session.inputStream, contentLength)
+            return repository.saveAsset(
+                lessonId = lessonId,
+                rawFileName = rawFileName,
+                input = bounded,
+                maxBytes = maxBytes.toLong(),
+                toDiagramsDir = toDiagramsDir,
+            )
+        }
+
+        val transferEncoding = headers.entries
+            .firstOrNull { it.key.equals("transfer-encoding", ignoreCase = true) }
+            ?.value
+        if (transferEncoding?.contains("chunked", ignoreCase = true) == true) {
+            return repository.saveAsset(
+                lessonId = lessonId,
+                rawFileName = rawFileName,
+                input = session.inputStream,
+                maxBytes = maxBytes.toLong(),
+                toDiagramsDir = toDiagramsDir,
+            )
+        }
+
+        val rawBytes = readBodyBytes(session, maxBytes)
+        if (rawBytes.isEmpty()) {
+            throw IllegalArgumentException("Upload body is empty")
+        }
+        return repository.saveAsset(
+            lessonId = lessonId,
+            rawFileName = rawFileName,
+            input = ByteArrayInputStream(rawBytes),
+            maxBytes = maxBytes.toLong(),
+            toDiagramsDir = toDiagramsDir,
+        )
+    }
+
+    private class BoundedInputStream(
+        private val delegate: InputStream,
+        private var remaining: Long,
+    ) : InputStream() {
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            val b = delegate.read()
+            if (b >= 0) remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0L) return -1
+            val toRead = minOf(len.toLong(), remaining).toInt()
+            val n = delegate.read(b, off, toRead)
+            if (n > 0) remaining -= n.toLong()
+            return n
+        }
     }
 
     /**

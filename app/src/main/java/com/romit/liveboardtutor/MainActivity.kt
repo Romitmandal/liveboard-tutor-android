@@ -113,6 +113,14 @@ class MainActivity : ComponentActivity() {
                         runCatching { diagramsFolderPicker.launch(null) }
                     },
                     onResetDiagramsFolder = {
+                        app.diagramsFolderUri.value?.let { oldUri ->
+                            runCatching {
+                                contentResolver.releasePersistableUriPermission(
+                                    Uri.parse(oldUri),
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                )
+                            }
+                        }
                         app.setDiagramsFolder(null, BridgePreferences.DEFAULT_DIAGRAMS_LABEL)
                     },
                 )

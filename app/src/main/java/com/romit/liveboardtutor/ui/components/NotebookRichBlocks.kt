@@ -2,6 +2,7 @@ package com.romit.liveboardtutor.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,6 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -35,6 +39,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -396,7 +401,15 @@ internal fun TableBlock(
             cellStyle.copy(fontWeight = FontWeight.Bold)
         }
 
-        val totalWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(24f) }
+        val useHorizontalScroll = colCount >= 4 && isNarrow
+        val scrollColDp = 82.dp
+        val cellGap = if (isNarrow) 6.dp else 10.dp
+        val tableWidthDp = if (useHorizontalScroll) {
+            scrollColDp * colCount + cellGap * (colCount - 1) + 8.dp
+        } else {
+            maxWidth
+        }
+        val totalWidthPx = with(density) { tableWidthDp.toPx().coerceAtLeast(24f) }
         val jitterPx = with(density) { 1.0.dp.toPx() }
         val headerRulePath = remember(block.id, totalWidthPx, jitterPx) {
             SketchPathGenerator.buildLinePath("${block.id}_hdr_rule", totalWidthPx, 0f, jitterPx)
@@ -420,7 +433,6 @@ internal fun TableBlock(
         val rowsStart = if (hasHeader) headerEnd * 0.90f else headingEnd
         val rowsSpan = (1f - rowsStart).coerceAtLeast(0.05f)
         val rowSlot = if (rows.isNotEmpty()) rowsSpan / rows.size.toFloat() else 1f
-        val cellGap = if (isNarrow) 6.dp else 10.dp
         val vPad = if (compactMode || isNarrow) 6.dp else 7.dp
 
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
@@ -436,131 +448,158 @@ internal fun TableBlock(
                 )
             }
 
-            // Header row (no heavy outer grid — just bold Kalam + hand-drawn accent rule)
-            if (hasHeader) {
-                val hdrProgress: () -> Float = {
-                    ((progressProvider() - headerStart) / (headerEnd - headerStart).coerceAtLeast(0.01f))
-                        .coerceIn(0f, 1f)
-                }
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(cellGap),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawBehind {
-                            val t = (hdrProgress() * 1.6f).coerceIn(0f, 1f)
-                            if (t > 0.01f) {
-                                drawRoundRect(
-                                    color = accent.copy(alpha = if (palette.isDark) 0.12f else 0.08f),
-                                    topLeft = Offset.Zero,
-                                    size = Size(size.width * t, size.height),
-                                    cornerRadius = CornerRadius(4.dp.toPx()),
-                                )
-                            }
-                        }
-                        .padding(horizontal = 4.dp, vertical = vPad),
-                ) {
-                    for (c in 0 until colCount) {
-                        val hText = headers.getOrNull(c).orEmpty()
-                        val colStart = c.toFloat() / colCount.toFloat() * 0.45f
-                        val colEnd = (colStart + 0.55f).coerceAtMost(1f)
-                        Box(modifier = Modifier.weight(colWeights[c])) {
-                            if (hText.isNotEmpty()) {
-                                DevanagariRevealText(
-                                    text = hText,
-                                    style = headerStyle,
-                                    textMeasurer = textMeasurer,
-                                    progressProvider = {
-                                        ((hdrProgress() - colStart) / (colEnd - colStart)).coerceIn(0f, 1f)
-                                    },
-                                    penDotColor = accent,
-                                    showPenDot = false,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                }
-                // Hand-drawn subtle accent separator under header
-                Canvas(modifier = Modifier.fillMaxWidth().height(3.dp)) {
-                    val t = hdrProgress()
-                    val seg = pathDrawer.measureSegment(headerRulePath, t) ?: return@Canvas
-                    translate(top = size.height * 0.5f) {
-                        drawPath(
-                            path = seg,
-                            color = accent.copy(alpha = 0.72f),
-                            style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round),
-                        )
-                    }
-                }
+            val gridModifier = if (useHorizontalScroll) {
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            } else {
+                Modifier.fillMaxWidth()
+            }
+            val innerTableModifier = if (useHorizontalScroll) {
+                Modifier.width(tableWidthDp)
+            } else {
+                Modifier.fillMaxWidth()
             }
 
-            // Data rows — row-by-row reveal with warm active-row highlighter tint
-            rows.forEachIndexed { rIdx, rowCells ->
-                val rStart = rowsStart + rIdx * rowSlot
-                val rEnd = if (rIdx == rows.lastIndex) 1f else (rStart + rowSlot * 1.05f).coerceAtMost(1f)
-                val rowProgress: () -> Float = {
-                    ((progressProvider() - rStart) / (rEnd - rStart).coerceAtLeast(0.01f))
-                        .coerceIn(0f, 1f)
-                }
-                val rulePath = rowRulePaths[rIdx]
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(cellGap),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawBehind {
-                            val rp = rowProgress()
-                            if (rp in 0.01f..0.985f) {
-                                // Subtle warm highlighter wash on the currently revealing row
-                                val fade = if (rp > 0.78f) (1f - rp) / 0.22f else 1f
-                                drawRect(
-                                    color = palette.highlighter.copy(
-                                        alpha = (if (palette.isDark) 0.14f else 0.20f) * fade,
-                                    ),
-                                    topLeft = Offset.Zero,
-                                    size = Size(size.width * rp.coerceIn(0f, 1f), size.height),
-                                )
+            Box(modifier = gridModifier) {
+                Column(modifier = innerTableModifier) {
+                    // Header row (no heavy outer grid — just bold Kalam + hand-drawn accent rule)
+                    if (hasHeader) {
+                        val hdrProgress: () -> Float = {
+                            ((progressProvider() - headerStart) / (headerEnd - headerStart).coerceAtLeast(0.01f))
+                                .coerceIn(0f, 1f)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(cellGap),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    val t = (hdrProgress() * 1.6f).coerceIn(0f, 1f)
+                                    if (t > 0.01f) {
+                                        drawRoundRect(
+                                            color = accent.copy(alpha = if (palette.isDark) 0.12f else 0.08f),
+                                            topLeft = Offset.Zero,
+                                            size = Size(size.width * t, size.height),
+                                            cornerRadius = CornerRadius(4.dp.toPx()),
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = vPad),
+                        ) {
+                            for (c in 0 until colCount) {
+                                val hText = headers.getOrNull(c).orEmpty()
+                                val colStart = c.toFloat() / colCount.toFloat() * 0.45f
+                                val colEnd = (colStart + 0.55f).coerceAtMost(1f)
+                                val cellMod = if (useHorizontalScroll) {
+                                    Modifier.width(scrollColDp)
+                                } else {
+                                    Modifier.weight(colWeights[c])
+                                }
+                                Box(modifier = cellMod) {
+                                    if (hText.isNotEmpty()) {
+                                        DevanagariRevealText(
+                                            text = hText,
+                                            style = headerStyle,
+                                            textMeasurer = textMeasurer,
+                                            progressProvider = {
+                                                ((hdrProgress() - colStart) / (colEnd - colStart)).coerceIn(0f, 1f)
+                                            },
+                                            penDotColor = accent,
+                                            showPenDot = false,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                             }
                         }
-                        .padding(horizontal = 4.dp, vertical = vPad),
-                ) {
-                    for (c in 0 until colCount) {
-                        val cellText = rowCells.getOrNull(c).orEmpty()
-                        val colStart = (c.toFloat() / colCount.toFloat()) * 0.42f
-                        val colEnd = (colStart + 0.58f).coerceAtMost(1f)
-                        val isFirstCol = c == 0
-                        Box(modifier = Modifier.weight(colWeights[c])) {
-                            if (cellText.isNotEmpty()) {
-                                DevanagariRevealText(
-                                    text = cellText,
-                                    style = if (isFirstCol) firstColStyle else cellStyle,
-                                    textMeasurer = textMeasurer,
-                                    progressProvider = {
-                                        ((rowProgress() - colStart) / (colEnd - colStart)).coerceIn(0f, 1f)
-                                    },
-                                    penDotColor = accent,
-                                    showPenDot = isActiveStep && isPlaying && c == colCount - 1,
-                                    emphasis = block.emphasis,
-                                    emphasisWashColor = palette.highlighter,
-                                    emphasisUnderlineColor = accent,
-                                    emphasisAlpha = if (palette.isDark) 0.22f else 0.28f,
-                                    modifier = Modifier.fillMaxWidth(),
+                        // Hand-drawn subtle accent separator under header
+                        Canvas(modifier = Modifier.fillMaxWidth().height(3.dp)) {
+                            val t = hdrProgress()
+                            val seg = pathDrawer.measureSegment(headerRulePath, t) ?: return@Canvas
+                            translate(top = size.height * 0.5f) {
+                                drawPath(
+                                    path = seg,
+                                    color = accent.copy(alpha = 0.72f),
+                                    style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round),
                                 )
                             }
                         }
                     }
-                }
-                // Subtle hand-drawn horizontal row divider (no vertical/outer grid)
-                Canvas(modifier = Modifier.fillMaxWidth().height(2.dp)) {
-                    val t = rowProgress()
-                    val seg = pathDrawer.measureSegment(rulePath, t) ?: return@Canvas
-                    translate(top = size.height * 0.5f) {
-                        drawPath(
-                            path = seg,
-                            color = palette.divider.copy(alpha = if (palette.isDark) 0.85f else 0.95f),
-                            style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round),
-                        )
+
+                    // Data rows — row-by-row reveal with warm active-row highlighter tint
+                    rows.forEachIndexed { rIdx, rowCells ->
+                        val rStart = rowsStart + rIdx * rowSlot
+                        val rEnd = if (rIdx == rows.lastIndex) 1f else (rStart + rowSlot * 1.05f).coerceAtMost(1f)
+                        val rowProgress: () -> Float = {
+                            ((progressProvider() - rStart) / (rEnd - rStart).coerceAtLeast(0.01f))
+                                .coerceIn(0f, 1f)
+                        }
+                        val rulePath = rowRulePaths[rIdx]
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(cellGap),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    val rp = rowProgress()
+                                    if (rp in 0.01f..0.985f) {
+                                        // Subtle warm highlighter wash on the currently revealing row
+                                        val fade = if (rp > 0.78f) (1f - rp) / 0.22f else 1f
+                                        drawRect(
+                                            color = palette.highlighter.copy(
+                                                alpha = (if (palette.isDark) 0.14f else 0.20f) * fade,
+                                            ),
+                                            topLeft = Offset.Zero,
+                                            size = Size(size.width * rp.coerceIn(0f, 1f), size.height),
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = vPad),
+                        ) {
+                            for (c in 0 until colCount) {
+                                val cellText = rowCells.getOrNull(c).orEmpty()
+                                val colStart = (c.toFloat() / colCount.toFloat()) * 0.42f
+                                val colEnd = (colStart + 0.58f).coerceAtMost(1f)
+                                val isFirstCol = c == 0
+                                val cellMod = if (useHorizontalScroll) {
+                                    Modifier.width(scrollColDp)
+                                } else {
+                                    Modifier.weight(colWeights[c])
+                                }
+                                Box(modifier = cellMod) {
+                                    if (cellText.isNotEmpty()) {
+                                        DevanagariRevealText(
+                                            text = cellText,
+                                            style = if (isFirstCol) firstColStyle else cellStyle,
+                                            textMeasurer = textMeasurer,
+                                            progressProvider = {
+                                                ((rowProgress() - colStart) / (colEnd - colStart)).coerceIn(0f, 1f)
+                                            },
+                                            penDotColor = accent,
+                                            showPenDot = isActiveStep && isPlaying && c == colCount - 1,
+                                            emphasis = block.emphasis,
+                                            emphasisWashColor = palette.highlighter,
+                                            emphasisUnderlineColor = accent,
+                                            emphasisAlpha = if (palette.isDark) 0.22f else 0.28f,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        // Subtle hand-drawn horizontal row divider (no vertical/outer grid)
+                        Canvas(modifier = Modifier.fillMaxWidth().height(2.dp)) {
+                            val t = rowProgress()
+                            val seg = pathDrawer.measureSegment(rulePath, t) ?: return@Canvas
+                            translate(top = size.height * 0.5f) {
+                                drawPath(
+                                    path = seg,
+                                    color = palette.divider.copy(alpha = if (palette.isDark) 0.85f else 0.95f),
+                                    style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -853,6 +892,8 @@ private fun VersusBadgeCenter(
             text = label,
             style = style,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 72.dp),
         )
     }
 }
@@ -1306,7 +1347,7 @@ internal fun BraceBlock(
             with(density) { 128.dp.toPx() },
         ).coerceAtMost((maxWidthPx * 0.42f).coerceAtLeast(48f))
         val itemsLeftX = titleMaxW + gap + braceW + gap
-        val itemsMaxW = (maxWidthPx - itemsLeftX - bulletOffsetPx - 4f).coerceAtLeast(48f)
+        val itemsMaxW = (maxWidthPx - itemsLeftX - bulletOffsetPx - 4f).coerceAtLeast(24f)
         val itemGapPx = with(density) { (if (compactMode || isNarrow) 6.dp else 8.dp).toPx() }
         val vPadPx = with(density) { 5.dp.toPx() }
 

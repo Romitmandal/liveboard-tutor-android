@@ -49,18 +49,25 @@ object LessonParser {
         return cleaned.takeIf { it.isNotEmpty() && it != "." && it != ".." }?.take(120)
     }
 
-    fun resolveAudioFileName(stepId: String, rawAudioFile: String?): String {
+    fun resolveAudioFileName(stepId: String, rawAudioFile: String?, fallbackSuffix: String? = null): String {
         val sanitizedExplicit = sanitizeFileName(rawAudioFile)
         if (sanitizedExplicit != null) return sanitizedExplicit
         val safeStep = sanitizeFileName(stepId) ?: "step_${System.currentTimeMillis()}"
-        return if (safeStep.endsWith(".mp3", ignoreCase = true) ||
-            safeStep.endsWith(".wav", ignoreCase = true) ||
-            safeStep.endsWith(".m4a", ignoreCase = true) ||
-            safeStep.endsWith(".ogg", ignoreCase = true)
-        ) {
-            safeStep
+        val base = if (!fallbackSuffix.isNullOrBlank()) {
+            val dotIdx = safeStep.lastIndexOf('.')
+            if (dotIdx > 0) "${safeStep.substring(0, dotIdx)}_$fallbackSuffix${safeStep.substring(dotIdx)}"
+            else "${safeStep}_$fallbackSuffix"
         } else {
-            "$safeStep.mp3"
+            safeStep
+        }
+        return if (base.endsWith(".mp3", ignoreCase = true) ||
+            base.endsWith(".wav", ignoreCase = true) ||
+            base.endsWith(".m4a", ignoreCase = true) ||
+            base.endsWith(".ogg", ignoreCase = true)
+        ) {
+            base
+        } else {
+            "$base.mp3"
         }
     }
 
@@ -103,14 +110,14 @@ object LessonParser {
         val jumpToStep = root.optBoolean("jumpToStep", autoPlay)
 
         val pendingAudio = ArrayList<PendingAudioAsset>(1)
-        val cleanStepJson = JSONObject(stepObj.toString())
-        val step = parseStep(stepObj, cleanStepJson, index = 0, pendingAudio = pendingAudio)
+        // Parse & strip audioBase64 in place BEFORE storing stepJson (avoids doubling multi-MB base64 strings)
+        val step = parseStep(stepObj, stepObj, index = 0, pendingAudio = pendingAudio)
 
         return ParsedInsertStepPayload(
             lessonId = lessonId,
             afterStepIndex = afterStepIndex,
             step = step,
-            stepJson = cleanStepJson,
+            stepJson = stepObj,
             autoPlay = autoPlay,
             jumpToStep = jumpToStep,
             pendingAudioAsset = pendingAudio.firstOrNull(),
@@ -132,7 +139,7 @@ object LessonParser {
         val title = root.optString("title", "").ifBlank { lessonId.replace('_', ' ') }
         val stepsArray = root.optJSONArray("steps") ?: JSONArray()
         val steps = ArrayList<LessonStep>(stepsArray.length())
-        val persistedSteps = JSONArray()
+        val usedAudioNames = HashSet<String>()
 
         val defaultDwellMs = if (root.has("dwellMs") && !root.isNull("dwellMs")) {
             root.optLong("dwellMs", DEFAULT_DWELL_MS).coerceIn(0L, 10_000L)
@@ -140,27 +147,25 @@ object LessonParser {
             DEFAULT_DWELL_MS
         }
 
+        // Parse & strip audioBase64 directly from each step object before serializing persisted JSON
+        // to avoid duplicating multi-MB base64 strings 3x-4x in heap.
         for (i in 0 until stepsArray.length()) {
             val stepObj = stepsArray.optJSONObject(i) ?: continue
-            val cleanStepJson = JSONObject(stepObj.toString())
-            steps.add(parseStep(stepObj, cleanStepJson, i, pendingAudio, defaultDwellMs))
-            persistedSteps.put(cleanStepJson)
+            steps.add(parseStep(stepObj, stepObj, i, pendingAudio, defaultDwellMs, usedAudioNames))
         }
 
-        // Persist canonical lesson JSON without bloated audioBase64 payloads
-        val persistedObj = JSONObject(root.toString())
-        persistedObj.put("lessonId", lessonId)
-        persistedObj.put("title", title)
-        persistedObj.put("steps", persistedSteps)
-        persistedObj.remove("startStepIndex")
-        persistedObj.remove("autoPlay")
+        root.put("lessonId", lessonId)
+        root.put("title", title)
+        root.remove("startStepIndex")
+        root.remove("stepIndex")
+        root.remove("autoPlay")
 
         val notebookVersion = root.optInt("notebookVersion", 0)
         return Lesson(
             lessonId = lessonId,
             title = title,
             steps = steps,
-            rawJson = persistedObj.toString(2),
+            rawJson = root.toString(2),
             notebookVersion = notebookVersion,
         )
     }
@@ -171,6 +176,7 @@ object LessonParser {
         index: Int,
         pendingAudio: MutableList<PendingAudioAsset>?,
         defaultDwellMs: Long = DEFAULT_DWELL_MS,
+        usedAudioNames: MutableSet<String>? = null,
     ): LessonStep {
         val stepId = stepObj.optString("id", "step_${index + 1}").ifBlank { "step_${index + 1}" }
         val label = stepObj.optString("label", "Step ${index + 1}").ifBlank { "Step ${index + 1}" }
@@ -181,7 +187,14 @@ object LessonParser {
 
         val audioBase64 = stepObj.optStringOrNull("audioBase64")
         if (audioBase64 != null) {
-            val targetName = resolveAudioFileName(stepId, audioFile)
+            var targetName = resolveAudioFileName(stepId, audioFile)
+            if (usedAudioNames != null && !usedAudioNames.add(targetName.lowercase())) {
+                targetName = resolveAudioFileName(stepId, null, fallbackSuffix = "$index")
+                var bump = 1
+                while (!usedAudioNames.add(targetName.lowercase())) {
+                    targetName = resolveAudioFileName(stepId, null, fallbackSuffix = "${index}_${bump++}")
+                }
+            }
             audioFile = targetName
             pendingAudio?.add(
                 PendingAudioAsset(
@@ -213,17 +226,39 @@ object LessonParser {
 
         val elementsArray = stepObj.optJSONArray("elements") ?: JSONArray()
         val elements = ArrayList<BoardElement>(elementsArray.length())
+        val seenElIds = HashSet<String>(elementsArray.length())
         for (j in 0 until elementsArray.length()) {
             val elObj = elementsArray.optJSONObject(j) ?: continue
-            elements.add(parseElement(elObj, j))
+            val parsed = parseElement(elObj, j)
+            val uniqueEl = if (seenElIds.add(parsed.id)) parsed else {
+                var suffix = j
+                var candidate = "${parsed.id}_$suffix"
+                while (!seenElIds.add(candidate)) {
+                    suffix++
+                    candidate = "${parsed.id}_$suffix"
+                }
+                parsed.copy(id = candidate)
+            }
+            elements.add(uniqueEl)
         }
 
         val blocksArray = stepObj.optJSONArray("blocks")
         val blocks: List<NotebookBlock>? = if (blocksArray != null) {
             val parsedBlocks = ArrayList<NotebookBlock>(blocksArray.length())
+            val seenBlockIds = HashSet<String>(blocksArray.length())
             for (k in 0 until blocksArray.length()) {
                 val bObj = blocksArray.optJSONObject(k) ?: continue
-                parsedBlocks.add(parseNotebookBlock(bObj, k))
+                val parsed = parseNotebookBlock(bObj, k)
+                val uniqueBlock = if (seenBlockIds.add(parsed.id)) parsed else {
+                    var suffix = k
+                    var candidate = "${parsed.id}_$suffix"
+                    while (!seenBlockIds.add(candidate)) {
+                        suffix++
+                        candidate = "${parsed.id}_$suffix"
+                    }
+                    parsed.copy(id = candidate)
+                }
+                parsedBlocks.add(uniqueBlock)
             }
             parsedBlocks
         } else {
@@ -272,8 +307,8 @@ object LessonParser {
         val itemsArray = obj.optJSONArray("items") ?: obj.optJSONArray("bullets")
         val items = parseNotebookListItems(itemsArray, id)
 
-        val startFrac = obj.optDouble("startFrac", 0.0).toFloat().coerceIn(0f, 0.999f)
-        val rawEndFrac = obj.optDouble("endFrac", 1.0).toFloat().coerceIn(0.001f, 1f)
+        val startFrac = obj.optFiniteFloat("startFrac", 0f, 0f, 0.999f)
+        val rawEndFrac = obj.optFiniteFloat("endFrac", 1f, 0.001f, 1f)
         val endFrac = maxOf(startFrac + 0.001f, rawEndFrac).coerceAtMost(1f)
         val startMs = obj.optLongOrNull("startMs")?.takeIf { it >= 0L }
         val endMs = obj.optLongOrNull("endMs")?.takeIf { it >= 0L }
@@ -369,8 +404,8 @@ object LessonParser {
                     h = if (w != null && h != null) h else null,
                     startMs = evObj.optLongOrNull("startMs")?.takeIf { it >= 0L },
                     endMs = evObj.optLongOrNull("endMs")?.takeIf { it >= 0L },
-                    startFrac = evObj.optDoubleOrNull("startFrac")?.toFloat()?.coerceIn(0f, 0.999f),
-                    endFrac = evObj.optDoubleOrNull("endFrac")?.toFloat()?.coerceIn(0.001f, 1f),
+                    startFrac = evObj.optFiniteFloatOrNull("startFrac", 0f, 0.999f),
+                    endFrac = evObj.optFiniteFloatOrNull("endFrac", 0.001f, 1f),
                     speechAnchor = parseSpeechAnchor(evObj),
                 )
             )
@@ -456,8 +491,8 @@ object LessonParser {
                             text = itemText,
                             startMs = raw.optLongOrNull("startMs")?.takeIf { it >= 0L },
                             endMs = raw.optLongOrNull("endMs")?.takeIf { it >= 0L },
-                            startFrac = raw.optDoubleOrNull("startFrac")?.toFloat()?.coerceIn(0f, 0.999f),
-                            endFrac = raw.optDoubleOrNull("endFrac")?.toFloat()?.coerceIn(0.001f, 1f),
+                            startFrac = raw.optFiniteFloatOrNull("startFrac", 0f, 0.999f),
+                            endFrac = raw.optFiniteFloatOrNull("endFrac", 0.001f, 1f),
                             speechAnchor = parseSpeechAnchor(raw),
                             emphasis = parseStringList(raw, "emphasis"),
                         )
@@ -488,41 +523,41 @@ object LessonParser {
         val id = obj.optString("id", "el_${index + 1}").ifBlank { "el_${index + 1}" }
         val type = ElementType.fromRaw(obj.optString("type", "box"))
 
-        val cx = obj.optDoubleOrNull("cx")
-        val cy = obj.optDoubleOrNull("cy")
-        val r = obj.optDoubleOrNull("r") ?: obj.optDoubleOrNull("radius")
+        val cx = obj.optFiniteDoubleOrNull("cx")
+        val cy = obj.optFiniteDoubleOrNull("cy")
+        val r = obj.optFiniteDoubleOrNull("r") ?: obj.optFiniteDoubleOrNull("radius")
 
         val x = if (cx != null && r != null && !obj.has("x")) {
             (cx - r).toFloat()
         } else {
-            obj.optDouble("x", 0.0).toFloat()
+            obj.optFiniteFloat("x", 0f)
         }
         val y = if (cy != null && r != null && !obj.has("y")) {
             (cy - r).toFloat()
         } else {
-            obj.optDouble("y", 0.0).toFloat()
+            obj.optFiniteFloat("y", 0f)
         }
         val w = if (r != null && !obj.has("w")) {
             (r * 2.0).toFloat()
         } else {
-            obj.optDouble("w", 0.0).toFloat()
+            obj.optFiniteFloat("w", 0f)
         }
         val h = if (r != null && !obj.has("h")) {
             (r * 2.0).toFloat()
         } else {
-            obj.optDouble("h", 0.0).toFloat()
+            obj.optFiniteFloat("h", 0f)
         }
 
-        val x1 = obj.optDouble("x1", x.toDouble()).toFloat()
-        val y1 = obj.optDouble("y1", y.toDouble()).toFloat()
-        val x2 = obj.optDouble("x2", (x + w).toDouble()).toFloat()
-        val y2 = obj.optDouble("y2", (y + h).toDouble()).toFloat()
+        val x1 = obj.optFiniteFloat("x1", x)
+        val y1 = obj.optFiniteFloat("y1", y)
+        val x2 = obj.optFiniteFloat("x2", x + w)
+        val y2 = obj.optFiniteFloat("y2", y + h)
 
         val text = obj.optStringOrNull("text") ?: obj.optStringOrNull("label")
         val colorHex = obj.optString("color", "#2F5D8C").ifBlank { "#2F5D8C" }
         val fillColorHex = obj.optStringOrNull("fillColor") ?: obj.optStringOrNull("fill")
-        val strokeWidth = obj.optDouble("strokeWidth", 3.2).toFloat().coerceIn(1f, 14f)
-        val fontSizeSp = obj.optDoubleOrNull("fontSize")?.toFloat()?.coerceIn(8f, 48f)
+        val strokeWidth = obj.optFiniteFloat("strokeWidth", 3.2f, 1f, 14f)
+        val fontSizeSp = obj.optFiniteFloatOrNull("fontSize", 8f, 48f)
         val bold = obj.optBoolean("bold", false)
         val dashed = obj.optBoolean("dashed", false)
         val imagePath = obj.optStringOrNull("imagePath")
@@ -532,8 +567,8 @@ object LessonParser {
             ?: obj.optStringOrNull("path")
 
         val points = parsePoints(obj.optJSONArray("points"))
-        val startFrac = obj.optDouble("startFrac", 0.0).toFloat().coerceIn(0f, 0.999f)
-        val rawEndFrac = obj.optDouble("endFrac", 1.0).toFloat().coerceIn(0.001f, 1f)
+        val startFrac = obj.optFiniteFloat("startFrac", 0f, 0f, 0.999f)
+        val rawEndFrac = obj.optFiniteFloat("endFrac", 1f, 0.001f, 1f)
         val endFrac = maxOf(startFrac + 0.001f, rawEndFrac).coerceAtMost(1f)
         val startMs = obj.optLongOrNull("startMs")?.takeIf { it >= 0L }
         val endMs = obj.optLongOrNull("endMs")?.takeIf { it >= 0L }
@@ -594,19 +629,15 @@ object LessonParser {
         for (i in 0 until array.length()) {
             val item = array.opt(i)
             when (item) {
-                is JSONObject -> list.add(
-                    NormalizedPoint(
-                        x = item.optDouble("x", 0.0).toFloat(),
-                        y = item.optDouble("y", 0.0).toFloat(),
-                    )
-                )
+                is JSONObject -> {
+                    val px = item.optFiniteFloatOrNull("x") ?: continue
+                    val py = item.optFiniteFloatOrNull("y") ?: continue
+                    list.add(NormalizedPoint(x = px, y = py))
+                }
                 is JSONArray -> if (item.length() >= 2) {
-                    list.add(
-                        NormalizedPoint(
-                            x = item.optDouble(0, 0.0).toFloat(),
-                            y = item.optDouble(1, 0.0).toFloat(),
-                        )
-                    )
+                    val px = item.optDouble(0, Double.NaN).toFloat().takeIf { it.isFinite() } ?: continue
+                    val py = item.optDouble(1, Double.NaN).toFloat().takeIf { it.isFinite() } ?: continue
+                    list.add(NormalizedPoint(x = px, y = py))
                 }
             }
         }
@@ -660,6 +691,32 @@ object LessonParser {
         if (!has(key) || isNull(key)) return null
         val value = optDouble(key, Double.NaN)
         return value.takeUnless { it.isNaN() }
+    }
+
+    private fun JSONObject.optFiniteDoubleOrNull(key: String): Double? {
+        if (!has(key) || isNull(key)) return null
+        val value = optDouble(key, Double.NaN)
+        return value.takeIf { it.isFinite() }
+    }
+
+    private fun JSONObject.optFiniteFloat(key: String, default: Float): Float {
+        if (!has(key) || isNull(key)) return default
+        val value = optDouble(key, Double.NaN).toFloat()
+        return if (value.isFinite()) value else default
+    }
+
+    private fun JSONObject.optFiniteFloat(key: String, default: Float, min: Float, max: Float): Float {
+        return optFiniteFloat(key, default).coerceIn(min, max)
+    }
+
+    private fun JSONObject.optFiniteFloatOrNull(key: String): Float? {
+        if (!has(key) || isNull(key)) return null
+        val value = optDouble(key, Double.NaN).toFloat()
+        return value.takeIf { it.isFinite() }
+    }
+
+    private fun JSONObject.optFiniteFloatOrNull(key: String, min: Float, max: Float): Float? {
+        return optFiniteFloatOrNull(key)?.coerceIn(min, max)
     }
 
     private fun JSONObject.optLongOrNull(key: String): Long? {

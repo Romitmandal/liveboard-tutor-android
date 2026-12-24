@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -425,8 +425,12 @@ internal fun InteractiveDiagramBlock(
                             else -> 1.60f
                         }
 
-                        // Smart edge-flip so leader arrow + callout label always point INWARD
-                        val flipLeft = ax > 0.54f
+                        // Smart edge-flip so leader arrow + callout label always point toward the side with more space
+                        val flipLeft = if (regionRect != null) {
+                            (regionRect.left - imgRect.left) > (imgRect.right - regionRect.right)
+                        } else {
+                            ax > 0.54f
+                        }
                         val dyDir = when {
                             ay < 0.28f -> 0.52f
                             ay > 0.74f -> -0.52f
@@ -539,6 +543,10 @@ internal fun InteractiveDiagramBlock(
 
                 // Non-blocking pinch-zoom/pan gesture detector:
                 // NEVER steals single-finger vertical scroll while diagram is at 1.0x!
+                val latestEvaluateCamera by rememberUpdatedState<(Long) -> Pair<CameraPose, Pair<ResolvedFocusCue?, Float>>> { posMs ->
+                    evaluateCamera(posMs)
+                }
+                val latestPosProvider by rememberUpdatedState(renderPositionMsProvider)
                 val gestureModifier = Modifier.pointerInput(block.id, containerW, containerH) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -551,7 +559,7 @@ internal fun InteractiveDiagramBlock(
                                 val hasChange = zoomChange != 1f || panChange != Offset.Zero
                                 if (hasChange && (pressedCount >= 2 || manualScale > 1.02f)) {
                                     if (!manualMode && pressedCount >= 2) {
-                                        val (autoPose, _) = evaluateCamera(renderPositionMsProvider())
+                                        val (autoPose, _) = latestEvaluateCamera(latestPosProvider())
                                         manualScale = autoPose.scale
                                         manualTx = autoPose.tx
                                         manualTy = autoPose.ty
@@ -559,13 +567,18 @@ internal fun InteractiveDiagramBlock(
                                     }
                                     if (manualMode) {
                                         val newScale = (manualScale * zoomChange).coerceIn(1f, 3.2f)
-                                        val maxTx = (containerW * (newScale - 1f)) * 0.5f
-                                        val maxTy = (containerH * (newScale - 1f)) * 0.5f
-                                        manualScale = newScale
-                                        manualTx = (manualTx + panChange.x).coerceIn(-maxTx, maxTx)
-                                        manualTy = (manualTy + panChange.y).coerceIn(-maxTy, maxTy)
-                                        // Keep centroid unused variable warning away if needed
-                                        event.calculateCentroid(useCurrent = true)
+                                        if (newScale <= 1.02f) {
+                                            manualMode = false
+                                            manualScale = 1f
+                                            manualTx = 0f
+                                            manualTy = 0f
+                                        } else {
+                                            val maxTx = (containerW * (newScale - 1f)) * 0.5f
+                                            val maxTy = (containerH * (newScale - 1f)) * 0.5f
+                                            manualScale = newScale
+                                            manualTx = (manualTx + panChange.x).coerceIn(-maxTx, maxTx)
+                                            manualTy = (manualTy + panChange.y).coerceIn(-maxTy, maxTy)
+                                        }
                                         event.changes.forEach { if (it.pressed) it.consume() }
                                     }
                                 }

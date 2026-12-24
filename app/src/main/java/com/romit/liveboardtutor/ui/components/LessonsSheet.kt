@@ -88,7 +88,7 @@ fun LessonsSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    items(lessons, key = { it.lessonId }) { item ->
+                    items(lessons, key = { it.dirName }) { item ->
                         val isActive = item.lessonId == activeLessonId
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

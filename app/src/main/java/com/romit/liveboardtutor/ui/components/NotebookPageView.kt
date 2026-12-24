@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.romit.liveboardtutor.data.BlockTiming
 import com.romit.liveboardtutor.data.BlockType
 import com.romit.liveboardtutor.data.DiagramAnchorStore
@@ -95,6 +96,7 @@ import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.data.LessonStep
 import com.romit.liveboardtutor.data.NotebookBlock
 import com.romit.liveboardtutor.data.collectNotebookStepSlice
+import com.romit.liveboardtutor.data.formatDoubtMarkerLabel
 import com.romit.liveboardtutor.data.resolveStepBlocksForNotebook
 import com.romit.liveboardtutor.player.PlaybackClockAnchor
 import com.romit.liveboardtutor.ui.AppIcons
@@ -116,6 +118,9 @@ private object NotebookBitmapCache {
     fun get(key: String): ImageBitmap? = cache.get(key)
     fun put(key: String, bitmap: ImageBitmap) {
         cache.put(key, bitmap)
+    }
+    fun clear() {
+        cache.evictAll()
     }
 }
 
@@ -286,7 +291,7 @@ fun NotebookPageView(
     }
 
     // Determine currently active block index strictly from discrete position polls (not per frame!)
-    val activeEntryIndex: Int = remember(entries, activeTimings, currentPositionMs, isDwelling, currentStepIndex) {
+    val activeEntryIndex: Int = remember(entries, activeTimings, currentPositionMs, durationMs, isDwelling, currentStepIndex) {
         if (entries.isEmpty()) return@remember -1
         val activeIndices = entries.withIndex().filter { it.value.isActiveStep }
         if (activeIndices.isEmpty()) return@remember entries.lastIndex
@@ -303,7 +308,8 @@ fun NotebookPageView(
         latestStarted
     }
 
-    // Preload diagrams asynchronously with LRU caching
+    // Preload diagrams asynchronously with LRU caching (invalidated when /upload overwrites images)
+    val mediaRevision by repository.mediaRevision.collectAsStateWithLifecycle()
     val loadedImages = remember(lessonId, diagramsFolderUri) { mutableStateMapOf<String, ImageBitmap>() }
     val diagramPaths = remember(entries) {
         entries.mapNotNull { entry ->
@@ -311,10 +317,15 @@ fun NotebookPageView(
             else null
         }.distinct()
     }
-    LaunchedEffect(lessonId, diagramPaths, diagramsFolderUri) {
+    LaunchedEffect(mediaRevision) {
+        if (mediaRevision > 0) {
+            NotebookBitmapCache.clear()
+        }
+    }
+    LaunchedEffect(lessonId, diagramPaths, diagramsFolderUri, mediaRevision) {
         if (lessonId.isNullOrBlank() || diagramPaths.isEmpty()) return@LaunchedEffect
         for (imgRef in diagramPaths) {
-            val cacheKey = "$lessonId|${diagramsFolderUri.orEmpty()}|$imgRef"
+            val cacheKey = "$lessonId|${diagramsFolderUri.orEmpty()}|$mediaRevision|$imgRef"
             val cached = NotebookBitmapCache.get(cacheKey)
             if (cached != null) {
                 loadedImages[imgRef] = cached
@@ -355,6 +366,8 @@ fun NotebookPageView(
 
     LaunchedEffect(activeEntryIndex, currentStepIndex, isAutoFollow, followTrigger) {
         if (!isAutoFollow || activeEntryIndex < 0 || activeEntryIndex >= entries.size) return@LaunchedEffect
+        val forced = followTrigger > 0
+        if (forced) followTrigger = 0
         // Smoothly keep the active block around ~42–60% down the viewport
         isProgrammaticScroll = true
         try {
@@ -366,7 +379,7 @@ fun NotebookPageView(
             } else if (visibleItem != null) {
                 val desiredTop = (viewportH * 0.42f).toInt()
                 val comfortablyVisible = visibleItem.offset in (viewportH * 0.08f).toInt()..(viewportH * 0.62f).toInt()
-                if (!comfortablyVisible || followTrigger > 0) {
+                if (!comfortablyVisible || forced) {
                     val delta = (visibleItem.offset - desiredTop).toFloat()
                     if (abs(delta) > 20f) {
                         listState.animateScrollBy(delta)
@@ -399,6 +412,9 @@ fun NotebookPageView(
     val marginStrokePx = with(localDensity) { 1.25.dp.toPx() }
     val shape = RoundedCornerShape(if (fullScreen) 0.dp else 14.dp)
     val borderModifier = if (fullScreen) Modifier else Modifier.border(1.dp, palette.divider, shape)
+    val itemSpacingDp: Dp = if (compactMode) 10.dp else 13.dp
+    val itemSpacingPx = with(localDensity) { itemSpacingDp.toPx() }
+    val measuredItemHeights = remember(lessonId, compactMode) { HashMap<Int, Int>() }
     val navBottomInset = if (fullScreen) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     } else {
@@ -414,9 +430,18 @@ fun NotebookPageView(
                 // 1) Static cached subtle paper grain tile (zero per-frame bitmap alloc)
                 drawRect(brush = grainBrush)
 
-                // 2) Faint horizontal ruled lines synced to scroll offset (draw-phase only)
-                val scrollOffsetPx = listState.firstVisibleItemScrollOffset.toFloat()
-                val startY = ((ruleStepPx - (scrollOffsetPx % ruleStepPx)) % ruleStepPx)
+                // 2) Faint horizontal ruled lines synced continuously across item boundaries (draw-phase only)
+                val layoutInfo = listState.layoutInfo
+                for (info in layoutInfo.visibleItemsInfo) {
+                    measuredItemHeights[info.index] = info.size
+                }
+                var totalScrollPx = listState.firstVisibleItemScrollOffset.toFloat()
+                val firstIdx = listState.firstVisibleItemIndex
+                for (i in 0 until firstIdx) {
+                    val h = measuredItemHeights[i] ?: continue
+                    totalScrollPx += h + itemSpacingPx
+                }
+                val startY = ((ruleStepPx - (totalScrollPx % ruleStepPx)) % ruleStepPx)
                 var y = startY
                 while (y < size.height) {
                     drawLine(
@@ -635,7 +660,7 @@ private fun DoubtStepMarkerChip(
             modifier = Modifier.border(1.dp, palette.doubtChipBorder, RoundedCornerShape(999.dp)),
         ) {
             Text(
-                text = "Doubt · ${label.ifBlank { "Extra Note" }}",
+                text = formatDoubtMarkerLabel(label),
                 fontFamily = UiFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
@@ -1462,9 +1487,10 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRevealTextLayo
         }
     }
 
-    // 1) Draw all already-completed lines in a single clipRect (zero seam, generous top bleed)
+    // 1) Draw all already-completed lines in a single clipRect (zero seam, Devanagari-safe bleed)
+    val lineBleedPx = maxOf(topBleedPx * 0.75f, 4f)
     if (activeLine > 0) {
-        val completedBottom = layout.getLineBottom(activeLine - 1) + 2f
+        val completedBottom = layout.getLineBottom(activeLine - 1) + lineBleedPx
         clipRect(
             left = -4f,
             top = -topBleedPx,
@@ -1481,8 +1507,8 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRevealTextLayo
         val lineRight = layout.getLineRight(activeLine)
         val lineW = (lineRight - lineLeft).coerceAtLeast(1f)
         val revealRight = lineLeft + lineW * activeLineT
-        val clipTop = if (activeLine == 0) -topBleedPx else layout.getLineTop(activeLine) - 2f
-        val clipBottom = if (activeLine == lineCount - 1) layout.size.height + bottomBleedPx else layout.getLineBottom(activeLine) + 2f
+        val clipTop = if (activeLine == 0) -topBleedPx else layout.getLineTop(activeLine) - lineBleedPx
+        val clipBottom = if (activeLine == lineCount - 1) layout.size.height + bottomBleedPx else layout.getLineBottom(activeLine) + lineBleedPx
 
         clipRect(
             left = (lineLeft - 4f).coerceAtLeast(-4f),

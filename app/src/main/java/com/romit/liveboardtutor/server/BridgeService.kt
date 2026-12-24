@@ -49,6 +49,11 @@ class BridgeService : Service() {
                 startServer(app, app.preferences.port)
             }
             else -> {
+                if (intent == null && !app.preferences.bridgeEnabled) {
+                    stopServer(app)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 val port = intent?.getIntExtra(EXTRA_PORT, app.preferences.port) ?: app.preferences.port
                 app.preferences.port = port
                 app.setBridgeEnabledFlag(true)
@@ -216,7 +221,7 @@ class BridgeService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_PORT, port)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun restart(context: Context, port: Int) {
@@ -224,14 +229,12 @@ class BridgeService : Service() {
                 action = ACTION_RESTART
                 putExtra(EXTRA_PORT, port)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, BridgeService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            val intent = Intent(context, BridgeService::class.java)
+            runCatching { context.stopService(intent) }
         }
     }
 }

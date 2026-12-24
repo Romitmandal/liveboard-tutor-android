@@ -228,6 +228,7 @@ data class StoredLessonSummary(
     val audioFileCount: Int,
     val updatedAtMs: Long,
     val isNotebookMode: Boolean = false,
+    val dirName: String = lessonId,
 )
 
 enum class ServerRunState {
@@ -340,8 +341,19 @@ fun collectPreviousStepElements(steps: List<LessonStep>, currentStepIndex: Int):
     return result
 }
 
-private val LEADING_STEP_NUMBER_REGEX = Regex("^\\s*\\d+\\s*[.):-]\\s*")
-private val LEADING_DOUBT_PREFIX_REGEX = Regex("^\\s*doubt\\s*[·:\\-–—]?\\s*", RegexOption.IGNORE_CASE)
+private val LEADING_STEP_NUMBER_REGEX = Regex("^(?:\\s*\\d+\\s*[.):-]\\s*)+")
+private val LEADING_DOUBT_PREFIX_REGEX = Regex("^(?:\\s*doubt\\s*[·:\\-–—]?\\s*)+", RegexOption.IGNORE_CASE)
+
+/**
+ * Strips any leading step number / duplicate "Doubt ·" prefix for clean notebook doubt headers.
+ */
+fun formatDoubtMarkerLabel(rawLabel: String): String {
+    val stripped = rawLabel
+        .replace(LEADING_STEP_NUMBER_REGEX, "")
+        .replace(LEADING_DOUBT_PREFIX_REGEX, "")
+        .trim()
+    return if (stripped.isNotEmpty()) "Doubt · $stripped" else "Doubt · Extra Note"
+}
 
 /**
  * Prevents duplicate numbering such as "5. 5. ..." or "Doubt · Doubt ..." inside step chips.

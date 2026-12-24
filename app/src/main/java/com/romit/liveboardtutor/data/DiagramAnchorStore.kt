@@ -46,6 +46,7 @@ class DiagramAnchorStore(context: Context) {
     }
     private val lock = Any()
     private val cache = LinkedHashMap<String, List<DiagramAnchor>>()
+    private var allAnchorNamesCache: Map<String, List<String>>? = null
 
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> = _revision.asStateFlow()
@@ -141,13 +142,14 @@ class DiagramAnchorStore(context: Context) {
                 cache[safeKey] = emptyList()
             } else {
                 tmp.writeText(rootObj.toString(2), Charsets.UTF_8)
-                if (target.exists()) target.delete()
+                // POSIX rename replaces existing target atomically without deleting first
                 if (!tmp.renameTo(target)) {
                     target.writeText(rootObj.toString(2), Charsets.UTF_8)
                     tmp.delete()
                 }
                 cache[safeKey] = cleaned
             }
+            allAnchorNamesCache = null
         }
         _revision.value = _revision.value + 1
         return target
@@ -160,6 +162,7 @@ class DiagramAnchorStore(context: Context) {
         val safeKey = sanitizeDiagramKey(diagramFilename) ?: return false
         val removed = synchronized(lock) {
             cache.remove(safeKey)
+            allAnchorNamesCache = null
             val file = File(anchorsRoot, "$safeKey.json")
             file.exists() && file.delete()
         }
@@ -174,16 +177,24 @@ class DiagramAnchorStore(context: Context) {
      * e.g. `{ "fig5_6_human_alimentary_canal.jpeg": ["mouth", "stomach", "small_intestine"] }`.
      */
     fun listAllAnchorNames(): Map<String, List<String>> {
-        val files = anchorsRoot.listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
-            ?: return emptyMap()
-        val result = sortedMapOf<String, List<String>>()
-        for (file in files) {
-            val (diagramName, anchors) = readAnchorsWithDiagramName(file)
-            if (anchors.isNotEmpty()) {
-                result[diagramName] = anchors.map { it.name }
+        synchronized(lock) {
+            allAnchorNamesCache?.let { return it }
+            val files = anchorsRoot.listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
+                ?: run {
+                    allAnchorNamesCache = emptyMap()
+                    return emptyMap()
+                }
+            val result = sortedMapOf<String, List<String>>()
+            for (file in files) {
+                val (diagramName, anchors) = readAnchorsWithDiagramName(file)
+                if (anchors.isNotEmpty()) {
+                    result[diagramName] = anchors.map { it.name }
+                }
             }
+            val frozen = result.toMap()
+            allAnchorNamesCache = frozen
+            return frozen
         }
-        return result
     }
 
     private fun readAnchorsFile(file: File): List<DiagramAnchor> =

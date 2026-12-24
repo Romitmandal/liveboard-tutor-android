@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +84,10 @@ class TutorController(
 
     private var mediaPlayer: MediaPlayer? = null
     private var preparedAudioFile: String? = null
+    private val prepareGeneration = AtomicInteger(0)
+    private var isAudioPrepared: Boolean = false
+    private var pendingPlayWhenPrepared: Boolean = false
+    private var pendingSeekFraction: Float? = null
     private var tickerJob: Job? = null
     private var dwellJob: Job? = null
     private var isDwelling: Boolean = false
@@ -289,13 +294,19 @@ class TutorController(
 
             val mp = mediaPlayer
             if (state.usingAudioFile && mp != null) {
-                val mpDuration = runCatching { mp.duration }.getOrDefault(duration.toInt()).coerceAtLeast(1)
-                runCatching { mp.seekTo((clamped * mpDuration).toInt()) }
-                // If the user scrubbed backward while playing during post-step dwell, restart audio cleanly
-                if (wasDwelling && state.isPlaying && clamped < 0.995f) {
-                    requestAudioFocus()
-                    applyMediaPlayerSpeed(mp, state.playbackSpeed)
-                    runCatching { mp.start() }
+                if (!isAudioPrepared) {
+                    pendingSeekFraction = clamped
+                } else {
+                    val mpDuration = runCatching { mp.duration }.getOrDefault(duration.toInt()).coerceAtLeast(1)
+                    runCatching { mp.seekTo((clamped * mpDuration).toInt()) }
+                    // If the user scrubbed backward while playing during post-step dwell, restart audio cleanly
+                    if (wasDwelling && state.isPlaying && clamped < 0.995f) {
+                        requestAudioFocus()
+                        runCatching { mp.start() }
+                        if (kotlin.math.abs(state.playbackSpeed - 1.0f) >= 0.01f) {
+                            applyMediaPlayerSpeed(mp, state.playbackSpeed)
+                        }
+                    }
                 }
             }
 
@@ -325,7 +336,7 @@ class TutorController(
             val state = _uiState.value
             val sampledNow = clockAnchor.sampleAtNanos(System.nanoTime())
             mediaPlayer?.let { mp ->
-                if (state.isPlaying && !isDwelling) {
+                if (isAudioPrepared && state.isPlaying && !isDwelling) {
                     applyMediaPlayerSpeed(mp, newSpeed)
                 }
             }
@@ -349,6 +360,7 @@ class TutorController(
             cancelDwell()
             releaseMediaPlayer()
             abandonAudioFocus()
+            scope.cancel()
         }
     }
 
@@ -400,16 +412,19 @@ class TutorController(
         val estimatedDuration = estimateDurationMs(step)
 
         var usingAudio = false
-        var actualDuration = estimatedDuration
+        val actualDuration = estimatedDuration
         var audioNote: String? = null
 
         if (audioFile != null) {
-            val mp = createMediaPlayer(audioFile, stepIndex, lesson)
+            val gen = prepareGeneration.incrementAndGet()
+            isAudioPrepared = false
+            pendingPlayWhenPrepared = autoPlay
+            pendingSeekFraction = null
+            val mp = createMediaPlayerAsync(audioFile, lesson.lessonId, step.id, gen)
             if (mp != null) {
                 mediaPlayer = mp
                 preparedAudioFile = audioFile.absolutePath
                 usingAudio = true
-                actualDuration = runCatching { mp.duration.toLong() }.getOrDefault(estimatedDuration).coerceAtLeast(1000L)
             } else {
                 audioNote = "Audio unreadable · timed playback"
             }
@@ -445,17 +460,7 @@ class TutorController(
             clockRevision = rev,
         )
 
-        if (autoPlay) {
-            if (usingAudio) {
-                requestAudioFocus()
-                mediaPlayer?.let { mp ->
-                    applyMediaPlayerSpeed(mp, _uiState.value.playbackSpeed)
-                    runCatching { mp.start() }.onFailure {
-                        switchToTimedFallback(actualDuration, stepIndex, notice = "Audio failed · timed playback")
-                        return
-                    }
-                }
-            }
+        if (autoPlay && !usingAudio) {
             startTicker()
         }
     }
@@ -465,7 +470,7 @@ class TutorController(
         val wasDwelling = isDwelling
         val exactPosMs = when {
             wasDwelling -> state.durationMs
-            state.usingAudioFile && mediaPlayer != null -> {
+            state.usingAudioFile && mediaPlayer != null && isAudioPrepared -> {
                 runCatching { mediaPlayer?.currentPosition?.toLong() }.getOrNull()
                     ?.coerceIn(0L, state.durationMs.coerceAtLeast(1L))
                     ?: clockAnchor.sampleAtNanos(System.nanoTime())
@@ -478,13 +483,14 @@ class TutorController(
             state.stepProgress
         }
 
+        pendingPlayWhenPrepared = false
         stopTicker()
         // Cancel pending dwell timer cleanly while keeping the completed board visible
         dwellJob?.cancel()
         dwellJob = null
 
         mediaPlayer?.let { mp ->
-            if (runCatching { mp.isPlaying }.getOrDefault(false)) {
+            if (isAudioPrepared && runCatching { mp.isPlaying }.getOrDefault(false)) {
                 runCatching { mp.pause() }
             }
         }
@@ -572,12 +578,19 @@ class TutorController(
         )
 
         if (state.usingAudioFile && mediaPlayer != null) {
+            if (!isAudioPrepared) {
+                pendingPlayWhenPrepared = true
+                return
+            }
             requestAudioFocus()
             mediaPlayer?.let { mp ->
-                applyMediaPlayerSpeed(mp, _uiState.value.playbackSpeed)
                 runCatching { mp.start() }.onFailure {
                     switchToTimedFallback(state.durationMs, state.currentStepIndex, notice = "Audio failed · timed playback")
                     return
+                }
+                val speed = _uiState.value.playbackSpeed
+                if (kotlin.math.abs(speed - 1.0f) >= 0.01f) {
+                    applyMediaPlayerSpeed(mp, speed)
                 }
             }
         }
@@ -627,6 +640,10 @@ class TutorController(
                 val mp = mediaPlayer
 
                 if (state.usingAudioFile && mp != null) {
+                    if (!isAudioPrepared) {
+                        delay(20L)
+                        continue
+                    }
                     val duration = state.durationMs.coerceAtLeast(1L)
                     val mpPos = runCatching { mp.currentPosition.toLong() }.getOrNull()
                     if (mpPos != null) {
@@ -837,7 +854,12 @@ class TutorController(
         return previous + current
     }
 
-    private fun createMediaPlayer(file: File, stepIndex: Int, lesson: Lesson): MediaPlayer? {
+    private fun createMediaPlayerAsync(
+        file: File,
+        lessonId: String,
+        stepId: String,
+        generation: Int,
+    ): MediaPlayer? {
         return runCatching {
             MediaPlayer().apply {
                 setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
@@ -848,18 +870,85 @@ class TutorController(
                         .build()
                 )
                 setDataSource(file.absolutePath)
-                prepare()
+                setOnPreparedListener { mp ->
+                    val preparedAction = {
+                        val currentState = _uiState.value
+                        if (generation != prepareGeneration.get() ||
+                            mediaPlayer !== mp ||
+                            currentState.lesson?.lessonId != lessonId ||
+                            currentState.currentStep?.id != stepId
+                        ) {
+                            runCatching { mp.release() }
+                        } else {
+                            isAudioPrepared = true
+                            val actualDuration = runCatching { mp.duration.toLong() }
+                                .getOrDefault(currentState.durationMs)
+                                .coerceAtLeast(100L)
+                            val seekFrac = pendingSeekFraction
+                            pendingSeekFraction = null
+                            val startPosMs = if (seekFrac != null) {
+                                val target = (seekFrac * actualDuration).toLong().coerceIn(0L, actualDuration)
+                                runCatching { mp.seekTo(target.toInt()) }
+                                target
+                            } else {
+                                currentState.currentPositionMs.coerceIn(0L, actualDuration)
+                            }
+                            val startFrac = (startPosMs.toFloat() / actualDuration.toFloat()).coerceIn(0f, 1f)
+                            val shouldPlay = pendingPlayWhenPrepared && currentState.isPlaying
+                            val rev = clockRevisionCounter.incrementAndGet()
+                            publishClockAnchor(
+                                basePositionMs = startPosMs,
+                                durationMs = actualDuration,
+                                isPlaying = shouldPlay,
+                                isDwellingNow = false,
+                                playbackSpeed = currentState.playbackSpeed,
+                                revision = rev,
+                            )
+                            _uiState.value = currentState.copy(
+                                durationMs = actualDuration,
+                                currentPositionMs = startPosMs,
+                                stepProgress = startFrac,
+                                clockRevision = rev,
+                            )
+                            if (shouldPlay) {
+                                requestAudioFocus()
+                                runCatching { mp.start() }.onFailure {
+                                    switchToTimedFallback(
+                                        actualDuration,
+                                        currentState.currentStepIndex,
+                                        notice = "Audio failed · timed playback",
+                                    )
+                                }
+                                if (mediaPlayer === mp) {
+                                    val speed = _uiState.value.playbackSpeed
+                                    if (kotlin.math.abs(speed - 1.0f) >= 0.01f) {
+                                        applyMediaPlayerSpeed(mp, speed)
+                                    }
+                                    startTicker()
+                                }
+                            }
+                        }
+                    }
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        preparedAction()
+                    } else {
+                        mainHandler.post(preparedAction)
+                    }
+                }
                 setOnCompletionListener {
                     val completeAction = {
                         val currentState = _uiState.value
-                        if (currentState.currentStepIndex == stepIndex &&
-                            currentState.lesson?.lessonId == lesson.lessonId &&
+                        val activeLesson = currentState.lesson
+                        val activeStep = currentState.currentStep
+                        if (generation == prepareGeneration.get() &&
+                            activeLesson != null &&
+                            activeStep != null &&
+                            activeLesson.lessonId == lessonId &&
+                            activeStep.id == stepId &&
                             currentState.isPlaying &&
                             !isDwelling
                         ) {
-                            currentState.currentStep?.let { currentStep ->
-                                onStepCompleted(stepIndex, lesson, currentStep)
-                            }
+                            onStepCompleted(currentState.currentStepIndex, activeLesson, activeStep)
                         }
                     }
                     if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -871,15 +960,23 @@ class TutorController(
                 setOnErrorListener { _, _, _ ->
                     val errorAction = {
                         val currentState = _uiState.value
-                        if (currentState.isPlaying &&
-                            currentState.currentStepIndex == stepIndex &&
-                            currentState.lesson?.lessonId == lesson.lessonId
+                        if (generation == prepareGeneration.get() &&
+                            currentState.lesson?.lessonId == lessonId &&
+                            currentState.currentStep?.id == stepId
                         ) {
-                            switchToTimedFallback(
-                                currentState.durationMs.coerceAtLeast(3500L),
-                                stepIndex,
-                                notice = "Audio error · timed playback",
-                            )
+                            if (currentState.isPlaying) {
+                                switchToTimedFallback(
+                                    currentState.durationMs.coerceAtLeast(3500L),
+                                    currentState.currentStepIndex,
+                                    notice = "Audio error · timed playback",
+                                )
+                            } else {
+                                releaseMediaPlayer()
+                                _uiState.value = currentState.copy(
+                                    usingAudioFile = false,
+                                    audioNote = "Audio error · timed playback",
+                                )
+                            }
                         }
                     }
                     if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -889,6 +986,7 @@ class TutorController(
                     }
                     true
                 }
+                prepareAsync()
             }
         }.getOrNull()
     }
@@ -902,7 +1000,12 @@ class TutorController(
     }
 
     private fun releaseMediaPlayer() {
+        prepareGeneration.incrementAndGet()
+        isAudioPrepared = false
+        pendingPlayWhenPrepared = false
+        pendingSeekFraction = null
         mediaPlayer?.let { mp ->
+            runCatching { mp.setOnPreparedListener(null) }
             runCatching { mp.setOnCompletionListener(null) }
             runCatching { mp.setOnErrorListener(null) }
             runCatching { if (mp.isPlaying) mp.stop() }

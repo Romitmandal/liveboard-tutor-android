@@ -37,7 +37,7 @@ internal fun computeKaraokeWindowBounds(
     windowSize: Int,
 ): Triple<Int, Int, Int> {
     if (words.isEmpty()) return Triple(-1, 0, 0)
-    val safeSize = windowSize.coerceIn(5, 7)
+    val safeSize = windowSize.coerceIn(4, 7)
     val activeIdx = when {
         positionMs <= 0L -> -1
         else -> {
@@ -75,7 +75,7 @@ fun FloatingCaptionChip(
     val hasWords = words.isNotEmpty()
     if (!hasWords && narration.isBlank()) return
 
-    val windowSize = if (compactMode) 5 else 6
+    val windowSize = if (compactMode) 4 else 6
     val (activeIdx, chunkStart, chunkEnd) = remember(words, positionMs, windowSize) {
         computeKaraokeWindowBounds(words, positionMs, windowSize)
     }
@@ -147,7 +147,6 @@ private fun CaptionChunkRow(
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(3.dp),
-        maxLines = 2,
     ) {
         for (idx in chunkStart until chunkEnd) {
             val wordText = words[idx].w

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -59,19 +60,26 @@ data class ElementRenderContext(
     val dimFactor: Float,
     val drawPenTip: Boolean,
     val loadedImage: ImageBitmap?,
+    val colorCache: MutableMap<String, Color> = HashMap(),
 ) {
     val roughnessKey: Int = if (palette.isDark) 2 else 1
 
     fun baseInkColor(el: BoardElement): Color {
-        val parsed = LessonParser.parseColor(el.colorHex, fallback = palette.accentBlue)
-        return harmonizeElementColor(parsed, palette)
+        val hex = el.colorHex
+        colorCache[hex]?.let { return it }
+        val parsed = LessonParser.parseColor(hex, fallback = palette.accentBlue)
+        val harmonized = harmonizeElementColor(parsed, palette)
+        colorCache[hex] = harmonized
+        return harmonized
     }
 
     fun fillWashColor(el: BoardElement, fallbackInk: Color): Color {
-        val base = el.fillColorHex?.let {
-            harmonizeElementColor(LessonParser.parseColor(it, fallback = fallbackInk), palette)
-        } ?: fallbackInk
-        return base
+        val hex = el.fillColorHex ?: return fallbackInk
+        val key = "fill:$hex"
+        colorCache[key]?.let { return it }
+        val harmonized = harmonizeElementColor(LessonParser.parseColor(hex, fallback = fallbackInk), palette)
+        colorCache[key] = harmonized
+        return harmonized
     }
 
     fun strokePx(el: BoardElement, isPrimaryShape: Boolean): Float {
@@ -452,6 +460,7 @@ private class TextRenderer : VisualElementRenderer {
                 fontWeight = if (el.bold) FontWeight.Bold else FontWeight.Normal,
                 textAlign = if (el.w > 0.02f) TextAlign.Center else TextAlign.Start,
                 lineHeight = (fontSizeSp * 1.28f).sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = true),
             ),
             constraints = Constraints(maxWidth = maxWidthPx),
         )
@@ -740,6 +749,7 @@ private fun DrawScope.drawFittedShapeLabel(
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,
             lineHeight = (candidateSp * 1.22f).sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = true),
         ),
         constraints = Constraints(maxWidth = availW),
     )
@@ -755,6 +765,7 @@ private fun DrawScope.drawFittedShapeLabel(
                 fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
                 textAlign = TextAlign.Center,
                 lineHeight = (candidateSp * 1.20f).sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = true),
             ),
             constraints = Constraints(maxWidth = availW),
         )

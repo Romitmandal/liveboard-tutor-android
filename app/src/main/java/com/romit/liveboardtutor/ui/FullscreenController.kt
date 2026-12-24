@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.hypot
 
 /**
@@ -53,6 +56,7 @@ fun FullscreenSystemBarsEffect(
     darkTheme: Boolean,
 ) {
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     SideEffect {
         val window = findActivity(view.context)?.window ?: return@SideEffect
@@ -63,9 +67,10 @@ fun FullscreenSystemBarsEffect(
         }
     }
 
-    DisposableEffect(view, isFullscreen) {
+    DisposableEffect(view, lifecycleOwner, isFullscreen) {
         val window = findActivity(view.context)?.window
-        if (window != null) {
+        fun applyBars() {
+            if (window == null) return
             runCatching {
                 val controller = WindowCompat.getInsetsController(window, view)
                 if (isFullscreen) {
@@ -79,7 +84,15 @@ fun FullscreenSystemBarsEffect(
                 }
             }
         }
+        applyBars()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && isFullscreen) {
+                applyBars()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             if (isFullscreen && window != null) {
                 runCatching {
                     val controller = WindowCompat.getInsetsController(window, view)
@@ -172,7 +185,7 @@ fun Modifier.fullscreenGestures(
             val secondPos = secondDown.position
             val dist = hypot(secondPos.x - firstPos.x, secondPos.y - firstPos.y)
             if (dist > doubleTapMaxDistPx) {
-                latestSingleTap()
+                // Wait until the distant pointer finishes before firing so a scroll-after-tap never flickers controls
                 val distantResult = awaitSinglePointerUpOrLongPress(
                     pointerId = secondDown.id,
                     startPos = secondPos,

@@ -47,6 +47,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.romit.liveboardtutor.data.BoardElement
 import com.romit.liveboardtutor.data.ElementPacing
 import com.romit.liveboardtutor.data.ElementTiming
@@ -71,6 +72,9 @@ private object BoardBitmapCache {
     fun get(key: String): ImageBitmap? = cache.get(key)
     fun put(key: String, bitmap: ImageBitmap) {
         cache.put(key, bitmap)
+    }
+    fun clear() {
+        cache.evictAll()
     }
 }
 
@@ -103,6 +107,7 @@ fun WhiteboardCanvas(
 
     val pathCache = remember { SketchPathCache(maxEntries = 128) }
     val pathDrawer = remember { ReusablePathDrawer() }
+    val colorCache = remember(palette) { HashMap<String, Color>(16) }
 
     DisposableEffect(lessonId) {
         onDispose {
@@ -171,24 +176,33 @@ fun WhiteboardCanvas(
         }
     }
 
+    val mediaRevision by repository.mediaRevision.collectAsStateWithLifecycle()
     val loadedImages = remember(lessonId, diagramsFolderUri) { mutableStateMapOf<String, ImageBitmap>() }
-    LaunchedEffect(lessonId, step?.id, previousElements.size, diagramsFolderUri) {
-        if (lessonId.isNullOrBlank()) return@LaunchedEffect
-        val allImageElements = (previousElements + step?.elements.orEmpty())
+    val imagePaths = remember(previousElements, step?.elements) {
+        (previousElements + step?.elements.orEmpty())
             .filter { it.type == ElementType.IMAGE && !it.imagePath.isNullOrBlank() }
-        for (el in allImageElements) {
-            val cacheKey = "$lessonId|${diagramsFolderUri.orEmpty()}|${el.imagePath}"
+            .map { it.id to it.imagePath!! }
+    }
+    LaunchedEffect(mediaRevision) {
+        if (mediaRevision > 0) {
+            BoardBitmapCache.clear()
+        }
+    }
+    LaunchedEffect(lessonId, imagePaths, diagramsFolderUri, mediaRevision) {
+        if (lessonId.isNullOrBlank() || imagePaths.isEmpty()) return@LaunchedEffect
+        for ((elId, path) in imagePaths) {
+            val cacheKey = "$lessonId|${diagramsFolderUri.orEmpty()}|$mediaRevision|$path"
             val cached = BoardBitmapCache.get(cacheKey)
             if (cached != null) {
-                loadedImages[el.id] = cached
+                loadedImages[elId] = cached
                 continue
             }
             val decoded = withContext(Dispatchers.IO) {
-                repository.loadImageBitmap(lessonId, el.imagePath, diagramsFolderUri, maxDim = 1024)
+                repository.loadImageBitmap(lessonId, path, diagramsFolderUri, maxDim = 1024)
             }
             if (decoded != null) {
                 BoardBitmapCache.put(cacheKey, decoded)
-                loadedImages[el.id] = decoded
+                loadedImages[elId] = decoded
             }
         }
     }
@@ -291,6 +305,7 @@ fun WhiteboardCanvas(
                         dimFactor = PREVIOUS_STEP_DIM_ALPHA,
                         drawPenTip = false,
                         loadedImage = loadedImages[el.id],
+                        colorCache = colorCache,
                     )
                     with(renderer) {
                         render(el, ElementPacing.COMPLETED_STAGE, ctx)
@@ -327,6 +342,7 @@ fun WhiteboardCanvas(
                             dimFactor = 1f,
                             drawPenTip = animatingNow,
                             loadedImage = loadedImages[el.id],
+                            colorCache = colorCache,
                         )
                         with(renderer) {
                             render(el, stage, ctx)
