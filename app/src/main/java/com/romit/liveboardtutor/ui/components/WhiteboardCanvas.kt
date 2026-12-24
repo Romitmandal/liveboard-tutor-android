@@ -92,7 +92,7 @@ fun WhiteboardCanvas(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = LocalBoardPalette.current
-    val density = LocalDensity.current
+    val localDensity = LocalDensity.current
     val textMeasurer = rememberTextMeasurer(cacheSize = 32)
 
     val pathCache = remember { SketchPathCache(maxEntries = 128) }
@@ -142,8 +142,8 @@ fun WhiteboardCanvas(
 
     // Precompute hybrid pen-speed timings whenever step, duration, or board size changes
     // (zero regex/word-matching allocations inside the frame draw loop!)
-    val boardWidthDp = with(density) { boardWidthPx.toDp().value }.coerceAtLeast(280f)
-    val boardHeightDp = with(density) { boardHeightPx.toDp().value }.coerceAtLeast(220f)
+    val boardWidthDp = with(localDensity) { boardWidthPx.toDp().value }.coerceAtLeast(280f)
+    val boardHeightDp = with(localDensity) { boardHeightPx.toDp().value }.coerceAtLeast(220f)
     val widthKeyDp = (boardWidthDp / 8f).roundToInt() * 8
     val heightKeyDp = (boardHeightDp / 8f).roundToInt() * 8
 
