@@ -4,10 +4,27 @@ import androidx.compose.ui.graphics.Color
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class PendingAudioAsset(
+    val stepId: String,
+    val fileName: String,
+    val base64Data: String,
+)
+
 data class ParsedDrawPayload(
     val lesson: Lesson,
     val startStepIndex: Int?,
     val autoPlay: Boolean?,
+    val pendingAudioAssets: List<PendingAudioAsset> = emptyList(),
+)
+
+data class ParsedInsertStepPayload(
+    val lessonId: String,
+    val afterStepIndex: Int?,
+    val step: LessonStep,
+    val stepJson: JSONObject,
+    val autoPlay: Boolean,
+    val jumpToStep: Boolean,
+    val pendingAudioAsset: PendingAudioAsset? = null,
 )
 
 object LessonParser {
@@ -32,9 +49,25 @@ object LessonParser {
         return cleaned.takeIf { it.isNotEmpty() && it != "." && it != ".." }?.take(120)
     }
 
+    fun resolveAudioFileName(stepId: String, rawAudioFile: String?): String {
+        val sanitizedExplicit = sanitizeFileName(rawAudioFile)
+        if (sanitizedExplicit != null) return sanitizedExplicit
+        val safeStep = sanitizeFileName(stepId) ?: "step_${System.currentTimeMillis()}"
+        return if (safeStep.endsWith(".mp3", ignoreCase = true) ||
+            safeStep.endsWith(".wav", ignoreCase = true) ||
+            safeStep.endsWith(".m4a", ignoreCase = true) ||
+            safeStep.endsWith(".ogg", ignoreCase = true)
+        ) {
+            safeStep
+        } else {
+            "$safeStep.mp3"
+        }
+    }
+
     fun parseDrawPayload(rawJson: String): ParsedDrawPayload {
         val root = JSONObject(rawJson)
-        val lesson = parseLesson(root)
+        val pendingAudio = ArrayList<PendingAudioAsset>()
+        val lesson = parseLessonInternal(root, pendingAudio)
         val startStepIndex = when {
             root.has("startStepIndex") && !root.isNull("startStepIndex") -> root.optInt("startStepIndex", 0)
             root.has("stepIndex") && !root.isNull("stepIndex") -> root.optInt("stepIndex", 0)
@@ -49,12 +82,49 @@ object LessonParser {
             lesson = lesson,
             startStepIndex = startStepIndex,
             autoPlay = autoPlay,
+            pendingAudioAssets = pendingAudio,
+        )
+    }
+
+    fun parseInsertStepPayload(rawJson: String): ParsedInsertStepPayload {
+        val root = JSONObject(rawJson)
+        val rawLessonId = root.optString("lessonId", "").ifBlank {
+            throw IllegalArgumentException("Missing required field: lessonId")
+        }
+        val lessonId = sanitizeLessonId(rawLessonId)
+        val stepObj = root.optJSONObject("step")
+            ?: throw IllegalArgumentException("Missing required object: step")
+        val afterStepIndex = if (root.has("afterStepIndex") && !root.isNull("afterStepIndex")) {
+            root.optInt("afterStepIndex", -1)
+        } else {
+            null
+        }
+        val autoPlay = root.optBoolean("autoPlay", false)
+        val jumpToStep = root.optBoolean("jumpToStep", autoPlay)
+
+        val pendingAudio = ArrayList<PendingAudioAsset>(1)
+        val cleanStepJson = JSONObject(stepObj.toString())
+        val step = parseStep(stepObj, cleanStepJson, index = 0, pendingAudio = pendingAudio)
+
+        return ParsedInsertStepPayload(
+            lessonId = lessonId,
+            afterStepIndex = afterStepIndex,
+            step = step,
+            stepJson = cleanStepJson,
+            autoPlay = autoPlay,
+            jumpToStep = jumpToStep,
+            pendingAudioAsset = pendingAudio.firstOrNull(),
         )
     }
 
     fun parseLesson(rawJson: String): Lesson = parseLesson(JSONObject(rawJson))
 
-    fun parseLesson(root: JSONObject): Lesson {
+    fun parseLesson(root: JSONObject): Lesson = parseLessonInternal(root, pendingAudio = null)
+
+    private fun parseLessonInternal(
+        root: JSONObject,
+        pendingAudio: MutableList<PendingAudioAsset>?,
+    ): Lesson {
         val rawId = root.optString("lessonId", "").ifBlank {
             root.optString("id", "untitled_lesson")
         }
@@ -62,44 +132,20 @@ object LessonParser {
         val title = root.optString("title", "").ifBlank { lessonId.replace('_', ' ') }
         val stepsArray = root.optJSONArray("steps") ?: JSONArray()
         val steps = ArrayList<LessonStep>(stepsArray.length())
+        val persistedSteps = JSONArray()
 
         for (i in 0 until stepsArray.length()) {
             val stepObj = stepsArray.optJSONObject(i) ?: continue
-            val stepId = stepObj.optString("id", "step_${i + 1}").ifBlank { "step_${i + 1}" }
-            val label = stepObj.optString("label", "Step ${i + 1}").ifBlank { "Step ${i + 1}" }
-            val narration = stepObj.optString("narration", "")
-            val audioFile = stepObj.optStringOrNull("audioFile")
-                ?: stepObj.optStringOrNull("audio")
-                ?: stepObj.optStringOrNull("audioPath")
-            val durationMs = when {
-                stepObj.has("durationMs") && !stepObj.isNull("durationMs") -> stepObj.optLong("durationMs", 0L).takeIf { it > 0L }
-                stepObj.has("durationSec") && !stepObj.isNull("durationSec") -> (stepObj.optDouble("durationSec", 0.0) * 1000.0).toLong().takeIf { it > 0L }
-                else -> null
-            }
-            val clearPrevious = stepObj.optBoolean("clearPrevious", false)
-            val elementsArray = stepObj.optJSONArray("elements") ?: JSONArray()
-            val elements = ArrayList<BoardElement>(elementsArray.length())
-            for (j in 0 until elementsArray.length()) {
-                val elObj = elementsArray.optJSONObject(j) ?: continue
-                elements.add(parseElement(elObj, j))
-            }
-            steps.add(
-                LessonStep(
-                    id = stepId,
-                    label = label,
-                    narration = narration,
-                    audioFile = audioFile,
-                    durationMs = durationMs,
-                    clearPrevious = clearPrevious,
-                    elements = elements,
-                )
-            )
+            val cleanStepJson = JSONObject(stepObj.toString())
+            steps.add(parseStep(stepObj, cleanStepJson, i, pendingAudio))
+            persistedSteps.put(cleanStepJson)
         }
 
-        // Preserve canonical lesson JSON with sanitized lessonId & exact schema fields
+        // Persist canonical lesson JSON without bloated audioBase64 payloads
         val persistedObj = JSONObject(root.toString())
         persistedObj.put("lessonId", lessonId)
         persistedObj.put("title", title)
+        persistedObj.put("steps", persistedSteps)
         persistedObj.remove("startStepIndex")
         persistedObj.remove("autoPlay")
 
@@ -109,6 +155,82 @@ object LessonParser {
             steps = steps,
             rawJson = persistedObj.toString(2),
         )
+    }
+
+    private fun parseStep(
+        stepObj: JSONObject,
+        cleanStepJson: JSONObject,
+        index: Int,
+        pendingAudio: MutableList<PendingAudioAsset>?,
+    ): LessonStep {
+        val stepId = stepObj.optString("id", "step_${index + 1}").ifBlank { "step_${index + 1}" }
+        val label = stepObj.optString("label", "Step ${index + 1}").ifBlank { "Step ${index + 1}" }
+        val narration = stepObj.optString("narration", "")
+        var audioFile = stepObj.optStringOrNull("audioFile")
+            ?: stepObj.optStringOrNull("audio")
+            ?: stepObj.optStringOrNull("audioPath")
+
+        val audioBase64 = stepObj.optStringOrNull("audioBase64")
+        if (audioBase64 != null) {
+            val targetName = resolveAudioFileName(stepId, audioFile)
+            audioFile = targetName
+            pendingAudio?.add(
+                PendingAudioAsset(
+                    stepId = stepId,
+                    fileName = targetName,
+                    base64Data = audioBase64,
+                )
+            )
+            cleanStepJson.put("audioFile", targetName)
+        }
+        cleanStepJson.remove("audioBase64")
+        cleanStepJson.put("id", stepId)
+
+        val durationMs = when {
+            stepObj.has("durationMs") && !stepObj.isNull("durationMs") ->
+                stepObj.optLong("durationMs", 0L).takeIf { it > 0L }
+            stepObj.has("durationSec") && !stepObj.isNull("durationSec") ->
+                (stepObj.optDouble("durationSec", 0.0) * 1000.0).toLong().takeIf { it > 0L }
+            else -> null
+        }
+        val clearPrevious = stepObj.optBoolean("clearPrevious", false)
+        val isDoubt = stepObj.optBoolean("isDoubt", false)
+        val words = parseWords(stepObj.optJSONArray("words"))
+
+        val elementsArray = stepObj.optJSONArray("elements") ?: JSONArray()
+        val elements = ArrayList<BoardElement>(elementsArray.length())
+        for (j in 0 until elementsArray.length()) {
+            val elObj = elementsArray.optJSONObject(j) ?: continue
+            elements.add(parseElement(elObj, j))
+        }
+
+        return LessonStep(
+            id = stepId,
+            label = label,
+            narration = narration,
+            audioFile = audioFile,
+            durationMs = durationMs,
+            clearPrevious = clearPrevious,
+            isDoubt = isDoubt,
+            words = words,
+            elements = elements,
+        )
+    }
+
+    private fun parseWords(array: JSONArray?): List<TimedWord> {
+        if (array == null || array.length() == 0) return emptyList()
+        val result = ArrayList<TimedWord>(array.length())
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val wordText = obj.optStringOrNull("w")
+                ?: obj.optStringOrNull("word")
+                ?: obj.optStringOrNull("text")
+                ?: continue
+            val startMs = obj.optLong("startMs", 0L).coerceAtLeast(0L)
+            val endMs = obj.optLong("endMs", startMs + 250L).coerceAtLeast(startMs)
+            result.add(TimedWord(w = wordText, startMs = startMs, endMs = endMs))
+        }
+        return result.sortedBy { it.startMs }
     }
 
     private fun parseElement(obj: JSONObject, index: Int): BoardElement {
@@ -162,6 +284,9 @@ object LessonParser {
         val startFrac = obj.optDouble("startFrac", 0.0).toFloat().coerceIn(0f, 0.999f)
         val rawEndFrac = obj.optDouble("endFrac", 1.0).toFloat().coerceIn(0.001f, 1f)
         val endFrac = maxOf(startFrac + 0.001f, rawEndFrac).coerceAtMost(1f)
+        val startMs = obj.optLongOrNull("startMs")?.takeIf { it >= 0L }
+        val endMs = obj.optLongOrNull("endMs")?.takeIf { it >= 0L }
+        val triggerWord = obj.optStringOrNull("triggerWord")
 
         return BoardElement(
             id = id,
@@ -185,6 +310,9 @@ object LessonParser {
             points = points,
             startFrac = startFrac,
             endFrac = endFrac,
+            startMs = startMs,
+            endMs = endMs,
+            triggerWord = triggerWord,
         )
     }
 
@@ -236,6 +364,7 @@ object LessonParser {
             put("stepId", snapshot.stepId)
             put("stepLabel", snapshot.stepLabel)
             put("progress", (snapshot.progress * 1000f).toInt() / 1000.0)
+            put("positionMs", snapshot.positionMs)
         }
     }
 
@@ -248,5 +377,11 @@ object LessonParser {
         if (!has(key) || isNull(key)) return null
         val value = optDouble(key, Double.NaN)
         return value.takeUnless { it.isNaN() }
+    }
+
+    private fun JSONObject.optLongOrNull(key: String): Long? {
+        if (!has(key) || isNull(key)) return null
+        return runCatching { getLong(key) }.getOrNull()
+            ?: runCatching { getDouble(key).toLong() }.getOrNull()
     }
 }

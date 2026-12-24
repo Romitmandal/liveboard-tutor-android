@@ -37,10 +37,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.romit.liveboardtutor.data.TimedWord
 import com.romit.liveboardtutor.data.TutorUiState
 import com.romit.liveboardtutor.ui.AppIcons
+import com.romit.liveboardtutor.ui.theme.AmberWarn
 
 @Composable
 fun PlaybackDock(
@@ -58,16 +67,17 @@ fun PlaybackDock(
     val colorScheme = MaterialTheme.colorScheme
     val steps = uiState.lesson?.steps.orEmpty()
     val currentStep = uiState.currentStep
-    var captionExpanded by remember(compactMode) { mutableStateOf(!compactMode) }
+    var showFullNarration by remember { mutableStateOf(false) }
     val chipListState = rememberLazyListState()
 
     LaunchedEffect(uiState.currentStepIndex, steps.size) {
         if (uiState.currentStepIndex in steps.indices) {
             chipListState.animateScrollToItem(uiState.currentStepIndex)
         }
+        showFullNarration = false
     }
 
-    val elapsedMs = (uiState.stepProgress * uiState.durationMs).toLong()
+    val elapsedMs = uiState.currentPositionMs.coerceIn(0L, uiState.durationMs.coerceAtLeast(0L))
     val speedLabel = when {
         kotlin.math.abs(uiState.playbackSpeed - 1.0f) < 0.05f -> "1x"
         kotlin.math.abs(uiState.playbackSpeed - 1.5f) < 0.05f -> "1.5x"
@@ -87,7 +97,7 @@ fun PlaybackDock(
                 .padding(horizontal = 10.dp, vertical = if (compactMode) 4.dp else 6.dp),
             verticalArrangement = Arrangement.spacedBy(if (compactMode) 2.dp else 4.dp),
         ) {
-            // Horizontal scrollable step chips (e.g. 1. Word Meaning, 2. Role, ...)
+            // Horizontal scrollable step chips (with distinct Amber accent for inserted Doubt steps)
             if (steps.isNotEmpty()) {
                 LazyRow(
                     state = chipListState,
@@ -98,17 +108,33 @@ fun PlaybackDock(
                     itemsIndexed(steps, key = { idx, s -> "${s.id}_$idx" }) { idx, step ->
                         val isActive = idx == uiState.currentStepIndex
                         val isDone = idx < uiState.currentStepIndex
+                        val isDoubt = step.isDoubt
+
                         val bgColor = when {
+                            isDoubt && isActive -> AmberWarn
+                            isDoubt && isDone -> AmberWarn.copy(alpha = 0.22f)
+                            isDoubt -> AmberWarn.copy(alpha = 0.14f)
                             isActive -> colorScheme.primary
                             isDone -> colorScheme.secondaryContainer
                             else -> colorScheme.surfaceVariant.copy(alpha = 0.65f)
                         }
                         val textColor = when {
+                            isDoubt && isActive -> Color(0xFF1F1300)
+                            isDoubt -> colorScheme.onSurface
                             isActive -> colorScheme.onPrimary
                             isDone -> colorScheme.onSecondaryContainer
                             else -> colorScheme.onSurfaceVariant
                         }
-                        val borderColor = if (isActive) colorScheme.primary else colorScheme.outlineVariant
+                        val borderColor = when {
+                            isDoubt -> AmberWarn.copy(alpha = if (isActive) 1f else 0.72f)
+                            isActive -> colorScheme.primary
+                            else -> colorScheme.outlineVariant
+                        }
+                        val chipLabel = if (isDoubt) {
+                            "${idx + 1}. Doubt · ${step.label}"
+                        } else {
+                            "${idx + 1}. ${step.label}"
+                        }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -123,7 +149,7 @@ fun PlaybackDock(
                                 ),
                         ) {
                             Text(
-                                text = "${idx + 1}. ${step.label}",
+                                text = chipLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = textColor,
                                 maxLines = 1,
@@ -134,39 +160,65 @@ fun PlaybackDock(
                 }
             }
 
-            // Collapsible caption strip showing narration
+            // Live Reels/Shorts-style word-by-word karaoke caption strip (falls back cleanly when words is empty)
             if (currentStep != null) {
+                val hasWords = currentStep.words.isNotEmpty()
+                val karaokeChunkSize = if (compactMode) 6 else 8
+                val karaokeText: AnnotatedString? = if (hasWords && !showFullNarration) {
+                    buildKaraokeWindow(
+                        words = currentStep.words,
+                        positionMs = uiState.currentPositionMs,
+                        chunkSize = karaokeChunkSize,
+                        activeColor = colorScheme.primary,
+                        activeBg = colorScheme.primary.copy(alpha = 0.14f),
+                        spokenColor = colorScheme.onSurface.copy(alpha = 0.72f),
+                        upcomingColor = colorScheme.onSurfaceVariant.copy(alpha = 0.56f),
+                    )
+                } else {
+                    null
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                        .clickable { captionExpanded = !captionExpanded }
-                        .padding(horizontal = 8.dp, vertical = if (compactMode) 3.dp else 5.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .clickable { showFullNarration = !showFullNarration }
+                        .padding(horizontal = 10.dp, vertical = if (compactMode) 4.dp else 6.dp),
                 ) {
-                    Text(
-                        text = if (captionExpanded) {
-                            currentStep.narration.ifBlank { uiState.audioNote ?: "No narration text" }
-                        } else {
-                            currentStep.narration.ifBlank { "Tap to show narration" }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurface,
-                        maxLines = if (captionExpanded) 5 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (karaokeText != null) {
+                        Text(
+                            text = karaokeText,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = if (compactMode) 13.sp else 14.5.sp,
+                                lineHeight = if (compactMode) 18.sp else 20.sp,
+                            ),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Text(
+                            text = currentStep.narration.ifBlank { uiState.audioNote ?: "No narration text" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurface,
+                            maxLines = if (showFullNarration) 6 else if (compactMode) 1 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     Icon(
-                        imageVector = if (captionExpanded) AppIcons.ChevronDown else AppIcons.ChevronUp,
-                        contentDescription = if (captionExpanded) "Collapse captions" else "Expand captions",
+                        imageVector = if (showFullNarration) AppIcons.ChevronDown else AppIcons.ChevronUp,
+                        contentDescription = if (showFullNarration) "Show live captions" else "Expand full narration",
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp),
                     )
                 }
 
-                AnimatedVisibility(visible = captionExpanded && !uiState.audioNote.isNullOrBlank()) {
+                AnimatedVisibility(visible = showFullNarration && !uiState.audioNote.isNullOrBlank()) {
                     Text(
                         text = uiState.audioNote.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
@@ -178,7 +230,7 @@ fun PlaybackDock(
                 }
             }
 
-            // Scrubber + slim transport row (combined tighter in compact split-screen)
+            // Scrubber + slim transport row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -288,6 +340,52 @@ fun PlaybackDock(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun buildKaraokeWindow(
+    words: List<TimedWord>,
+    positionMs: Long,
+    chunkSize: Int,
+    activeColor: Color,
+    activeBg: Color,
+    spokenColor: Color,
+    upcomingColor: Color,
+): AnnotatedString {
+    val activeIdx = when {
+        words.isEmpty() -> -1
+        else -> {
+            val inRange = words.indexOfFirst { positionMs in it.startMs..it.endMs }
+            if (inRange >= 0) inRange else words.indexOfLast { it.startMs <= positionMs }
+        }
+    }
+    val safeChunk = chunkSize.coerceAtLeast(4)
+    val chunkStart = if (activeIdx >= 0) (activeIdx / safeChunk) * safeChunk else 0
+    val chunkEnd = (chunkStart + safeChunk).coerceAtMost(words.size)
+
+    return buildAnnotatedString {
+        for (i in chunkStart until chunkEnd) {
+            if (i > chunkStart) append(' ')
+            val start = length
+            append(words[i].w)
+            val end = length
+            val style = when {
+                i == activeIdx -> SpanStyle(
+                    color = activeColor,
+                    background = activeBg,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                i < activeIdx -> SpanStyle(
+                    color = spokenColor,
+                    fontWeight = FontWeight.Medium,
+                )
+                else -> SpanStyle(
+                    color = upcomingColor,
+                    fontWeight = FontWeight.Normal,
+                )
+            }
+            addStyle(style, start, end)
         }
     }
 }

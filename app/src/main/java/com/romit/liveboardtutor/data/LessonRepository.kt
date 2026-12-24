@@ -4,8 +4,12 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -104,6 +108,82 @@ class LessonRepository(private val context: Context) {
             tmp.delete()
             throw t
         }
+    }
+
+    /**
+     * Safely decodes an optional base64 audio string (stripping any data: URI prefix)
+     * and writes it atomically into filesDir/lessons/<lessonId>/<fileName>.
+     */
+    fun saveBase64Audio(
+        lessonId: String,
+        asset: PendingAudioAsset,
+        maxBytes: Long = 25L * 1024L * 1024L,
+    ): File {
+        val raw = asset.base64Data.trim()
+        val commaIdx = raw.indexOf(',')
+        val cleaned = if (raw.startsWith("data:", ignoreCase = true) && commaIdx >= 0) {
+            raw.substring(commaIdx + 1)
+        } else {
+            raw
+        }
+        val decoded = try {
+            Base64.decode(cleaned, Base64.DEFAULT)
+        } catch (ex: IllegalArgumentException) {
+            throw IllegalArgumentException("Invalid audioBase64 for step '${asset.stepId}': ${ex.message}")
+        }
+        if (decoded.isEmpty()) {
+            throw IllegalArgumentException("Decoded audioBase64 for step '${asset.stepId}' is empty")
+        }
+        if (decoded.size.toLong() > maxBytes) {
+            throw IllegalArgumentException("Decoded audio exceeds ${maxBytes / (1024 * 1024)} MB limit")
+        }
+        return saveAsset(
+            lessonId = lessonId,
+            rawFileName = asset.fileName,
+            input = ByteArrayInputStream(decoded),
+            maxBytes = maxBytes,
+            toDiagramsDir = false,
+        )
+    }
+
+    /**
+     * Inserts a new step immediately after [afterStepIndex] inside an existing lesson.json
+     * without deleting existing steps or sibling audio/image files.
+     * Returns Pair(updatedLesson, insertedIndex).
+     */
+    fun insertStep(
+        lessonId: String,
+        afterStepIndex: Int?,
+        stepJson: JSONObject,
+    ): Pair<Lesson, Int> {
+        val safeId = LessonParser.sanitizeLessonId(lessonId)
+        val file = File(lessonDir(safeId), LESSON_FILE_NAME)
+        if (!file.isFile || !file.canRead()) {
+            throw IllegalArgumentException("Lesson '$safeId' not found")
+        }
+        val root = JSONObject(file.readText(Charsets.UTF_8))
+        val existingSteps = root.optJSONArray("steps") ?: JSONArray()
+        val insertAt = if (afterStepIndex == null) {
+            existingSteps.length()
+        } else {
+            (afterStepIndex + 1).coerceIn(0, existingSteps.length())
+        }
+
+        val updatedSteps = JSONArray()
+        for (i in 0 until existingSteps.length()) {
+            if (i == insertAt) {
+                updatedSteps.put(stepJson)
+            }
+            updatedSteps.put(existingSteps.get(i))
+        }
+        if (insertAt >= existingSteps.length()) {
+            updatedSteps.put(stepJson)
+        }
+        root.put("steps", updatedSteps)
+
+        val updatedLesson = LessonParser.parseLesson(root)
+        saveLesson(updatedLesson)
+        return updatedLesson to insertAt
     }
 
     fun loadLesson(lessonId: String): Lesson? {

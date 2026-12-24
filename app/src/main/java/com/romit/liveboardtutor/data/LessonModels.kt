@@ -38,6 +38,13 @@ data class NormalizedPoint(
 )
 
 @Immutable
+data class TimedWord(
+    val w: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+@Immutable
 data class BoardElement(
     val id: String,
     val type: ElementType,
@@ -60,6 +67,9 @@ data class BoardElement(
     val points: List<NormalizedPoint> = emptyList(),
     val startFrac: Float = 0f,
     val endFrac: Float = 1f,
+    val startMs: Long? = null,
+    val endMs: Long? = null,
+    val triggerWord: String? = null,
 )
 
 @Immutable
@@ -70,6 +80,8 @@ data class LessonStep(
     val audioFile: String? = null,
     val durationMs: Long? = null,
     val clearPrevious: Boolean = false,
+    val isDoubt: Boolean = false,
+    val words: List<TimedWord> = emptyList(),
     val elements: List<BoardElement> = emptyList(),
 )
 
@@ -125,12 +137,14 @@ data class BridgeStateSnapshot(
     val stepId: String = "",
     val stepLabel: String = "",
     val progress: Float = 0f,
+    val positionMs: Long = 0L,
 )
 
 data class TutorUiState(
     val lesson: Lesson? = null,
     val currentStepIndex: Int = 0,
     val stepProgress: Float = 0f,
+    val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val isPlaying: Boolean = false,
     val usingAudioFile: Boolean = false,
@@ -154,6 +168,65 @@ data class TutorUiState(
         }
 }
 
+const val ELEMENT_SNAP_DURATION_MS = 320L
+
+private val WORD_PUNCTUATION_REGEX = Regex("[^a-zA-Z0-9\\u0900-\\u097F]+")
+
+private fun normalizeWordToken(raw: String): String =
+    raw.trim().lowercase().replace(WORD_PUNCTUATION_REGEX, "")
+
+/**
+ * Resolves an element's entry timestamp in milliseconds using:
+ * 1) Explicit element.startMs
+ * 2) Matched element.triggerWord inside step.words
+ * 3) Fallback element.startFrac * durationMs
+ */
+fun resolveElementStartMs(
+    element: BoardElement,
+    step: LessonStep,
+    durationMs: Long,
+): Long {
+    element.startMs?.let { if (it >= 0L) return it }
+    val targetWord = element.triggerWord?.let { normalizeWordToken(it) }.orEmpty()
+    if (targetWord.isNotEmpty() && step.words.isNotEmpty()) {
+        val exactMatch = step.words.firstOrNull { normalizeWordToken(it.w) == targetWord }
+        if (exactMatch != null) return exactMatch.startMs
+        val partialMatch = step.words.firstOrNull { normalizeWordToken(it.w).contains(targetWord) }
+        if (partialMatch != null) return partialMatch.startMs
+    }
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    return (element.startFrac.coerceIn(0f, 1f) * safeDuration).toLong()
+}
+
+fun isElementVisibleAt(
+    currentPositionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    element: BoardElement,
+    step: LessonStep,
+): Boolean {
+    if (durationMs > 0L && currentPositionMs >= durationMs) return true
+    if (currentPositionMs <= 0L && !isPlaying) return false
+    val startMs = resolveElementStartMs(element, step, durationMs)
+    return currentPositionMs >= startMs && (isPlaying || currentPositionMs > 0L)
+}
+
+/**
+ * Crisp 320 ms ease-out snap-in reveal once the element's trigger timestamp is reached.
+ * After 320 ms, the element stays fully drawn (1.0f) and sharp.
+ */
+fun elementRevealFraction(
+    currentPositionMs: Long,
+    durationMs: Long,
+    element: BoardElement,
+    step: LessonStep,
+): Float {
+    val startMs = resolveElementStartMs(element, step, durationMs)
+    if (currentPositionMs < startMs) return 0f
+    val elapsedMs = (currentPositionMs - startMs).coerceAtLeast(0L)
+    return (elapsedMs.toFloat() / ELEMENT_SNAP_DURATION_MS.toFloat()).coerceIn(0f, 1f)
+}
+
 fun collectPreviousStepElements(steps: List<LessonStep>, currentStepIndex: Int): List<BoardElement> {
     if (currentStepIndex <= 0 || steps.isEmpty()) return emptyList()
     val safeCurrent = currentStepIndex.coerceAtMost(steps.lastIndex)
@@ -170,15 +243,4 @@ fun collectPreviousStepElements(steps: List<LessonStep>, currentStepIndex: Int):
         result.addAll(steps[i].elements)
     }
     return result
-}
-
-fun isElementVisibleAt(stepProgress: Float, isPlaying: Boolean, element: BoardElement): Boolean {
-    if (stepProgress >= 1f) return true
-    if (stepProgress <= 0f && !isPlaying) return false
-    return stepProgress >= element.startFrac && (isPlaying || stepProgress > 0f)
-}
-
-fun elementRevealFraction(stepProgress: Float, element: BoardElement): Float {
-    val span = (element.endFrac - element.startFrac).coerceAtLeast(0.001f)
-    return ((stepProgress - element.startFrac) / span).coerceIn(0f, 1f)
 }

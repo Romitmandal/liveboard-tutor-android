@@ -98,6 +98,8 @@ fun WhiteboardCanvas(
     previousElements: List<BoardElement>,
     step: LessonStep?,
     stepProgress: Float,
+    currentPositionMs: Long,
+    durationMs: Long,
     isPlaying: Boolean,
     diagramsFolderUri: String?,
     repository: LessonRepository,
@@ -207,11 +209,11 @@ fun WhiteboardCanvas(
                 )
             }
 
-            // 2) Active step elements animated in sync with audio / fallback master clock
+            // 2) Active step elements snap in crisply (320 ms ease-out) at trigger timestamp
             if (step != null) {
                 for (el in step.elements) {
-                    if (!isElementVisibleAt(stepProgress, isPlaying, el)) continue
-                    val rawT = elementRevealFraction(stepProgress, el)
+                    if (!isElementVisibleAt(currentPositionMs, durationMs, isPlaying, el, step)) continue
+                    val rawT = elementRevealFraction(currentPositionMs, durationMs, el, step)
                     val easedT = easeOutCubic(rawT)
                     val drawStylusTip = isPlaying && rawT > 0.01f && rawT < 0.99f
                     drawBoardElement(

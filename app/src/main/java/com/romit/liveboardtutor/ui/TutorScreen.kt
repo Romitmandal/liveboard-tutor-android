@@ -117,6 +117,8 @@ fun TutorScreen(
                     previousElements = uiState.previousCompletedElements,
                     step = uiState.currentStep,
                     stepProgress = uiState.stepProgress,
+                    currentPositionMs = uiState.currentPositionMs,
+                    durationMs = uiState.durationMs,
                     isPlaying = uiState.isPlaying,
                     diagramsFolderUri = diagramsFolderUri,
                     repository = repository,

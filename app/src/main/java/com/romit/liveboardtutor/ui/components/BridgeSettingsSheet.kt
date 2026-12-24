@@ -307,6 +307,7 @@ fun BridgeSettingsSheet(
                 EndpointRow("GET  /state", "Active step & visible elements")
                 EndpointRow("POST /pause", "Pause audio + stroke animation")
                 EndpointRow("POST /draw", "Save lesson.json & play")
+                EndpointRow("POST /insert-step", "Insert doubt/sub-step")
                 EndpointRow("POST /resume", "Resume playback (helper)")
                 EndpointRow("POST /upload", "?lessonId= or target=diagrams")
             }

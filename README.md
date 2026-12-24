@@ -14,7 +14,8 @@ Lightweight native Android AI Whiteboard Tutor (**Kotlin + Jetpack Compose + Mat
 | `GET` | `/ping` | Returns `{"status":"ok","app":"LiveBoard Tutor","port":8085}` |
 | `GET` | `/state` | Returns `{"lessonId":"...","title":"...","currentStepIndex":0,"totalSteps":0,"isPlaying":false,"visibleElementIds":[...]}` |
 | `POST` | `/pause` | Pauses audio playback and canvas animation at the exact millisecond; returns updated `/state` |
-| `POST` | `/draw` | Saves `lesson.json` under `filesDir/lessons/<lessonId>/` (preserving sibling audio/image files), loads it, and plays from step `0` (or `startStepIndex`) |
+| `POST` | `/draw` | Saves `lesson.json` under `filesDir/lessons/<lessonId>/` (decodes optional `audioBase64` per step, preserves sibling files), loads it, and plays from step `0` (or `startStepIndex`) |
+| `POST` | `/insert-step` | Inserts a doubt/sub-step right after `afterStepIndex` in an existing `lesson.json` (supports `isDoubt`, `words`, `audioBase64`, `autoPlay`) without deleting existing steps or audio |
 | `POST` | `/resume` | *(Helper)* Resumes playback and returns updated `/state` |
 | `POST` | `/upload` | *(Helper)* Raw asset upload via `?lessonId=<id>&filename=<name>` or `?target=diagrams&filename=<name>` |
 
@@ -54,6 +55,9 @@ Previous steps stay rendered softly dimmed behind the active step unless a step 
 
 ## Audio Sync & Responsive Split-Screen
 
-- `MediaPlayer.currentPosition / duration` drives canvas animation as master clock (with a smooth narration-length timer fallback, minimum 6 seconds, when no `.mp3` exists).
+- `MediaPlayer.currentPosition / duration` drives canvas animation as master clock with a smooth narration-length timer fallback (minimum 6 seconds) when no `.mp3` exists.
+- **Crisp 320 ms snap-in drawing:** Once an element reaches its `startMs`, matched `triggerWord` timestamp, or `startFrac`, its border/stroke snaps in cleanly in `320 ms` (ease-out) and stays razor-sharp.
+- **Word-by-word karaoke captions:** Optional step `words: [{w, startMs, endMs}]` drives a Reels/Shorts-style sliding caption strip; falls back smoothly to collapsible narration text when omitted.
+- **Doubt step badges:** Steps inserted with `"isDoubt": true` show a distinct amber badge/border in the scrollable step chips bar.
 - Controls: Play/Pause, Replay Step (resets audio & canvas to 0%), Previous/Next Step, horizontal scrollable step chips, collapsible narration captions, speed toggle, pinch-zoom/drag-pan + **Reset View** button.
 - `BoxWithConstraints` compacts top bar, padding, captions, and transport controls in Android Split-Screen and floating windows.

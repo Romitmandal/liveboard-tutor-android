@@ -57,6 +57,11 @@ class LocalBridgeServer(
                     handleDraw(session)
                 }
 
+                method == Method.POST && uri == "/insert-step" -> {
+                    onEndpointHit("POST /insert-step")
+                    handleInsertStep(session)
+                }
+
                 method == Method.POST && uri == "/upload" -> {
                     onEndpointHit("POST /upload")
                     handleUpload(session)
@@ -69,7 +74,7 @@ class LocalBridgeServer(
                             .put("error", "Unknown endpoint")
                             .put("method", method.name)
                             .put("path", uri)
-                            .put("endpoints", org.json.JSONArray(listOf("GET /ping", "GET /state", "POST /pause", "POST /draw")))
+                            .put("endpoints", org.json.JSONArray(listOf("GET /ping", "GET /state", "POST /pause", "POST /draw", "POST /insert-step")))
                     )
                 }
             }
@@ -100,6 +105,11 @@ class LocalBridgeServer(
             throw IllegalArgumentException("Request body is empty")
         }
         val parsed = LessonParser.parseDrawPayload(body)
+        var decodedAudioCount = 0
+        for (asset in parsed.pendingAudioAssets) {
+            repository.saveBase64Audio(parsed.lesson.lessonId, asset)
+            decodedAudioCount++
+        }
         val savedFile = repository.saveLesson(parsed.lesson)
         val startStep = (parsed.startStepIndex ?: 0).let { idx ->
             if (parsed.lesson.steps.isEmpty()) 0 else idx.coerceIn(0, parsed.lesson.steps.lastIndex)
@@ -118,6 +128,47 @@ class LocalBridgeServer(
                 extra = mapOf(
                     "status" to "ok",
                     "savedPath" to savedFile.absolutePath,
+                    "audioFilesDecoded" to decodedAudioCount,
+                )
+            )
+        )
+    }
+
+    private fun handleInsertStep(session: IHTTPSession): Response {
+        val rawBytes = readBodyBytes(session, MAX_JSON_BYTES)
+        val body = rawBytes.toString(Charsets.UTF_8).trim()
+        if (body.isEmpty()) {
+            throw IllegalArgumentException("Request body is empty")
+        }
+        val parsed = LessonParser.parseInsertStepPayload(body)
+        val audioSaved = parsed.pendingAudioAsset?.let { asset ->
+            repository.saveBase64Audio(parsed.lessonId, asset).name
+        }
+        val (updatedLesson, insertedIndex) = repository.insertStep(
+            lessonId = parsed.lessonId,
+            afterStepIndex = parsed.afterStepIndex,
+            stepJson = parsed.stepJson,
+        )
+        val notice = if (parsed.step.isDoubt) {
+            "Inserted doubt step \"${parsed.step.label}\""
+        } else {
+            "Inserted step \"${parsed.step.label}\""
+        }
+        val snapshot = controller.applyInsertedStep(
+            updatedLesson = updatedLesson,
+            insertedStepIndex = insertedIndex,
+            jumpToStep = parsed.jumpToStep,
+            autoPlay = parsed.autoPlay,
+            eventMessage = notice,
+        )
+        return jsonResponse(
+            Response.Status.OK,
+            LessonParser.snapshotToJson(
+                snapshot,
+                extra = mapOf(
+                    "status" to "ok",
+                    "insertedStepIndex" to insertedIndex,
+                    "audioFileSaved" to (audioSaved ?: ""),
                 )
             )
         )
@@ -218,7 +269,7 @@ class LocalBridgeServer(
     companion object {
         const val LOCAL_HOST = "127.0.0.1"
         private const val MIME_JSON = "application/json; charset=utf-8"
-        private const val MAX_JSON_BYTES = 8 * 1024 * 1024
+        private const val MAX_JSON_BYTES = 24 * 1024 * 1024
         private const val MAX_ASSET_BYTES = 25 * 1024 * 1024
     }
 }

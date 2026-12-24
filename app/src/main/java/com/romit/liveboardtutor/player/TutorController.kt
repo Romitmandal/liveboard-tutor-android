@@ -88,6 +88,7 @@ class TutorController(
             stepId = step?.id.orEmpty(),
             stepLabel = step?.label.orEmpty(),
             progress = state.stepProgress,
+            positionMs = state.currentPositionMs,
         )
     }
 
@@ -99,6 +100,58 @@ class TutorController(
     ): BridgeStateSnapshot {
         runOnMainSync {
             loadLessonInternal(lesson, startStepIndex, autoPlay, eventMessage)
+        }
+        return snapshotState()
+    }
+
+    /**
+     * Refreshes the active lesson after POST /insert-step. If [jumpToStep] is true,
+     * jumps straight to [insertedStepIndex] (and plays if [autoPlay] is true).
+     */
+    fun applyInsertedStep(
+        updatedLesson: Lesson,
+        insertedStepIndex: Int,
+        jumpToStep: Boolean,
+        autoPlay: Boolean,
+        eventMessage: String? = null,
+    ): BridgeStateSnapshot {
+        runOnMainSync {
+            val current = _uiState.value
+            val isSameLesson = current.lesson?.lessonId == updatedLesson.lessonId
+            if (!isSameLesson || jumpToStep) {
+                loadLessonInternal(
+                    lesson = updatedLesson,
+                    startStepIndex = insertedStepIndex,
+                    autoPlay = autoPlay,
+                    eventMessage = eventMessage,
+                )
+            } else {
+                val adjustedIndex = if (insertedStepIndex <= current.currentStepIndex) {
+                    (current.currentStepIndex + 1).coerceAtMost(updatedLesson.steps.lastIndex.coerceAtLeast(0))
+                } else {
+                    current.currentStepIndex.coerceAtMost(updatedLesson.steps.lastIndex.coerceAtLeast(0))
+                }
+                val step = updatedLesson.steps.getOrNull(adjustedIndex)
+                val visible = if (step != null) {
+                    computeVisibleElementIds(
+                        updatedLesson,
+                        adjustedIndex,
+                        step,
+                        current.currentPositionMs,
+                        current.durationMs,
+                        current.isPlaying,
+                    )
+                } else {
+                    emptyList()
+                }
+                _uiState.value = current.copy(
+                    lesson = updatedLesson,
+                    currentStepIndex = adjustedIndex,
+                    visibleElementIds = visible,
+                    bridgeEventMessage = eventMessage,
+                    bridgeEventSeq = if (eventMessage != null) eventSeq.incrementAndGet() else current.bridgeEventSeq,
+                )
+            }
         }
         return snapshotState()
     }
@@ -152,7 +205,7 @@ class TutorController(
                 prepareAndStartStep(state.currentStepIndex + 1, autoPlay = state.isPlaying, notice = null)
             } else {
                 pauseInternal(notice = null)
-                updateProgressState(1f, isPlaying = false)
+                updateProgressState(1f, state.durationMs, isPlaying = false)
             }
         }
     }
@@ -176,13 +229,14 @@ class TutorController(
             val state = _uiState.value
             val clamped = fraction.coerceIn(0f, 1f)
             val duration = state.durationMs.coerceAtLeast(1L)
-            virtualElapsedMs = (clamped * duration).toDouble()
+            val targetMs = (clamped * duration).toLong()
+            virtualElapsedMs = targetMs.toDouble()
             if (state.usingAudioFile) {
                 mediaPlayer?.let { mp ->
                     runCatching { mp.seekTo((clamped * mp.duration.coerceAtLeast(1)).toInt()) }
                 }
             }
-            updateProgressState(clamped, isPlaying = state.isPlaying)
+            updateProgressState(clamped, targetMs, isPlaying = state.isPlaying)
         }
     }
 
@@ -264,11 +318,12 @@ class TutorController(
             audioNote = "Timed mode · awaiting ${step.audioFile}"
         }
 
-        val initialVisible = computeVisibleElementIds(lesson, stepIndex, step, 0f, autoPlay)
+        val initialVisible = computeVisibleElementIds(lesson, stepIndex, step, 0L, actualDuration, autoPlay)
         _uiState.value = state.copy(
             lesson = lesson,
             currentStepIndex = stepIndex,
             stepProgress = 0f,
+            currentPositionMs = 0L,
             durationMs = actualDuration,
             isPlaying = autoPlay,
             usingAudioFile = usingAudio,
@@ -305,7 +360,14 @@ class TutorController(
         val lesson = state.lesson
         val step = state.currentStep
         val visible = if (lesson != null && step != null) {
-            computeVisibleElementIds(lesson, state.currentStepIndex, step, state.stepProgress, isPlaying = false)
+            computeVisibleElementIds(
+                lesson,
+                state.currentStepIndex,
+                step,
+                state.currentPositionMs,
+                state.durationMs,
+                isPlaying = false,
+            )
         } else {
             emptyList()
         }
@@ -333,7 +395,14 @@ class TutorController(
         }
 
         val step = state.currentStep ?: return
-        val visible = computeVisibleElementIds(lesson, state.currentStepIndex, step, state.stepProgress, isPlaying = true)
+        val visible = computeVisibleElementIds(
+            lesson,
+            state.currentStepIndex,
+            step,
+            state.currentPositionMs,
+            state.durationMs,
+            isPlaying = true,
+        )
         _uiState.value = state.copy(
             isPlaying = true,
             visibleElementIds = visible,
@@ -381,21 +450,22 @@ class TutorController(
                 val mp = mediaPlayer
                 if (state.usingAudioFile && mp != null) {
                     val duration = mp.duration.coerceAtLeast(1)
-                    val pos = runCatching { mp.currentPosition }.getOrDefault(0)
+                    val pos = runCatching { mp.currentPosition }.getOrDefault(0).coerceIn(0, duration)
                     val frac = (pos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                    updateProgressState(frac, isPlaying = true)
+                    updateProgressState(frac, pos.toLong(), isPlaying = true)
                 } else {
                     val now = SystemClock.elapsedRealtime()
                     val deltaMs = (now - lastTickUptimeMs).coerceIn(0L, 120L)
                     lastTickUptimeMs = now
                     virtualElapsedMs += deltaMs * state.playbackSpeed.toDouble()
                     val duration = state.durationMs.coerceAtLeast(1L).toDouble()
+                    val posMs = virtualElapsedMs.toLong().coerceIn(0L, state.durationMs.coerceAtLeast(1L))
                     val frac = (virtualElapsedMs / duration).toFloat().coerceIn(0f, 1f)
                     if (frac >= 1f) {
                         onStepCompleted(state.currentStepIndex, lesson, step)
                         break
                     } else {
-                        updateProgressState(frac, isPlaying = true)
+                        updateProgressState(frac, posMs, isPlaying = true)
                     }
                 }
                 delay(16L)
@@ -409,20 +479,21 @@ class TutorController(
             prepareAndStartStep(completedStepIndex + 1, autoPlay = true, notice = null)
         } else {
             abandonAudioFocus()
-            updateProgressState(1f, isPlaying = false)
+            updateProgressState(1f, _uiState.value.durationMs, isPlaying = false)
         }
     }
 
-    private fun updateProgressState(progress: Float, isPlaying: Boolean) {
+    private fun updateProgressState(progress: Float, positionMs: Long, isPlaying: Boolean) {
         val state = _uiState.value
         val lesson = state.lesson
         val step = state.currentStep
         val visible = if (lesson != null && step != null) {
-            computeVisibleElementIds(lesson, state.currentStepIndex, step, progress, isPlaying)
+            computeVisibleElementIds(lesson, state.currentStepIndex, step, positionMs, state.durationMs, isPlaying)
         } else {
             emptyList()
         }
         if (state.stepProgress == progress &&
+            state.currentPositionMs == positionMs &&
             state.isPlaying == isPlaying &&
             state.visibleElementIds == visible
         ) {
@@ -430,6 +501,7 @@ class TutorController(
         }
         _uiState.value = state.copy(
             stepProgress = progress,
+            currentPositionMs = positionMs,
             isPlaying = isPlaying,
             visibleElementIds = visible,
         )
@@ -439,12 +511,13 @@ class TutorController(
         lesson: Lesson,
         stepIndex: Int,
         step: LessonStep,
-        progress: Float,
+        positionMs: Long,
+        durationMs: Long,
         isPlaying: Boolean,
     ): List<String> {
         val previous = collectPreviousStepElements(lesson.steps, stepIndex).map { it.id }
         val current = step.elements
-            .filter { isElementVisibleAt(progress, isPlaying, it) }
+            .filter { isElementVisibleAt(positionMs, durationMs, isPlaying, it, step) }
             .map { it.id }
         return previous + current
     }
