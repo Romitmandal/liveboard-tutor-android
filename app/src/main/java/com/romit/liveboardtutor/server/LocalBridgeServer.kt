@@ -1,0 +1,218 @@
+package com.romit.liveboardtutor.server
+
+import com.romit.liveboardtutor.data.BridgePreferences
+import com.romit.liveboardtutor.data.LessonParser
+import com.romit.liveboardtutor.data.LessonRepository
+import com.romit.liveboardtutor.player.TutorController
+import fi.iki.elonen.NanoHTTPD
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+
+class LocalBridgeServer(
+    port: Int,
+    private val controller: TutorController,
+    private val repository: LessonRepository,
+    private val preferences: BridgePreferences,
+    private val onEndpointHit: (String) -> Unit,
+) : NanoHTTPD(LOCAL_HOST, port) {
+
+    override fun serve(session: IHTTPSession): Response {
+        val method = session.method
+        val uri = session.uri.trimEnd('/').ifEmpty { "/" }
+
+        return try {
+            val response = when {
+                method == Method.GET && uri == "/ping" -> {
+                    onEndpointHit("GET /ping")
+                    jsonResponse(
+                        Response.Status.OK,
+                        JSONObject()
+                            .put("status", "ok")
+                            .put("app", "LiveBoard Tutor")
+                            .put("port", listeningPort)
+                    )
+                }
+
+                method == Method.GET && uri == "/state" -> {
+                    onEndpointHit("GET /state")
+                    val snapshot = controller.snapshotState()
+                    jsonResponse(Response.Status.OK, LessonParser.snapshotToJson(snapshot))
+                }
+
+                method == Method.POST && uri == "/pause" -> {
+                    onEndpointHit("POST /pause")
+                    val snapshot = controller.pause(eventMessage = "Paused via bridge")
+                    jsonResponse(Response.Status.OK, LessonParser.snapshotToJson(snapshot))
+                }
+
+                method == Method.POST && uri == "/resume" -> {
+                    onEndpointHit("POST /resume")
+                    val snapshot = controller.resume(eventMessage = "Resumed via bridge")
+                    jsonResponse(Response.Status.OK, LessonParser.snapshotToJson(snapshot))
+                }
+
+                method == Method.POST && uri == "/draw" -> {
+                    onEndpointHit("POST /draw")
+                    handleDraw(session)
+                }
+
+                method == Method.POST && uri == "/upload" -> {
+                    onEndpointHit("POST /upload")
+                    handleUpload(session)
+                }
+
+                else -> {
+                    jsonResponse(
+                        Response.Status.NOT_FOUND,
+                        JSONObject()
+                            .put("error", "Unknown endpoint")
+                            .put("method", method.name)
+                            .put("path", uri)
+                            .put("endpoints", org.json.JSONArray(listOf("GET /ping", "GET /state", "POST /pause", "POST /draw")))
+                    )
+                }
+            }
+            response.addHeader("Cache-Control", "no-store")
+            response
+        } catch (ex: IllegalArgumentException) {
+            jsonResponse(
+                Response.Status.BAD_REQUEST,
+                JSONObject().put("error", ex.message ?: "Bad request")
+            )
+        } catch (ex: org.json.JSONException) {
+            jsonResponse(
+                Response.Status.BAD_REQUEST,
+                JSONObject().put("error", "Invalid JSON payload: ${ex.message}")
+            )
+        } catch (ex: Exception) {
+            jsonResponse(
+                Response.Status.INTERNAL_ERROR,
+                JSONObject().put("error", ex.message ?: "Internal server error")
+            )
+        }
+    }
+
+    private fun handleDraw(session: IHTTPSession): Response {
+        val rawBytes = readBodyBytes(session, MAX_JSON_BYTES)
+        val body = rawBytes.toString(Charsets.UTF_8).trim()
+        if (body.isEmpty()) {
+            throw IllegalArgumentException("Request body is empty")
+        }
+        val parsed = LessonParser.parseDrawPayload(body)
+        val savedFile = repository.saveLesson(parsed.lesson)
+        val startStep = (parsed.startStepIndex ?: 0).let { idx ->
+            if (parsed.lesson.steps.isEmpty()) 0 else idx.coerceIn(0, parsed.lesson.steps.lastIndex)
+        }
+        val autoPlay = parsed.autoPlay ?: preferences.autoPlayOnDraw
+        val snapshot = controller.loadLesson(
+            lesson = parsed.lesson,
+            startStepIndex = startStep,
+            autoPlay = autoPlay,
+            eventMessage = "Loaded \"${parsed.lesson.title}\" via bridge",
+        )
+        return jsonResponse(
+            Response.Status.OK,
+            LessonParser.snapshotToJson(
+                snapshot,
+                extra = mapOf(
+                    "status" to "ok",
+                    "savedPath" to savedFile.absolutePath,
+                )
+            )
+        )
+    }
+
+    private fun handleUpload(session: IHTTPSession): Response {
+        val params = session.parameters
+        val lessonId = params["lessonId"]?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Missing query param: lessonId")
+        val filename = params["filename"]?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Missing query param: filename")
+        val rawBytes = readBodyBytes(session, MAX_ASSET_BYTES)
+        if (rawBytes.isEmpty()) {
+            throw IllegalArgumentException("Upload body is empty")
+        }
+        val saved = repository.saveAsset(
+            lessonId = lessonId,
+            rawFileName = filename,
+            input = ByteArrayInputStream(rawBytes),
+            maxBytes = MAX_ASSET_BYTES.toLong(),
+        )
+        return jsonResponse(
+            Response.Status.OK,
+            JSONObject()
+                .put("status", "ok")
+                .put("lessonId", LessonParser.sanitizeLessonId(lessonId))
+                .put("filename", saved.name)
+                .put("bytes", rawBytes.size)
+                .put("savedPath", saved.absolutePath)
+        )
+    }
+
+    /**
+     * Reads raw HTTP body bytes reliably regardless of Content-Type charset quirks in NanoHTTPD.
+     */
+    private fun readBodyBytes(session: IHTTPSession, maxBytes: Int): ByteArray {
+        val headers = session.headers
+        val contentLengthHeader = headers.entries
+            .firstOrNull { it.key.equals("content-length", ignoreCase = true) }
+            ?.value
+        val contentLength = contentLengthHeader?.toLongOrNull()
+
+        if (contentLength != null) {
+            if (contentLength < 0L) throw IllegalArgumentException("Invalid Content-Length")
+            if (contentLength > maxBytes) {
+                throw IllegalArgumentException("Payload exceeds ${maxBytes / (1024 * 1024)} MB limit")
+            }
+            val size = contentLength.toInt()
+            val result = ByteArray(size)
+            var offset = 0
+            val stream = session.inputStream
+            while (offset < size) {
+                val read = stream.read(result, offset, size - offset)
+                if (read <= 0) break
+                offset += read
+            }
+            return if (offset == size) result else result.copyOf(offset)
+        }
+
+        val transferEncoding = headers.entries
+            .firstOrNull { it.key.equals("transfer-encoding", ignoreCase = true) }
+            ?.value
+        if (transferEncoding?.contains("chunked", ignoreCase = true) == true) {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            val stream = session.inputStream
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                if (out.size() + read > maxBytes) {
+                    throw IllegalArgumentException("Payload exceeds ${maxBytes / (1024 * 1024)} MB limit")
+                }
+                out.write(buf, 0, read)
+            }
+            return out.toByteArray()
+        }
+
+        // Fallback to NanoHTTPD's built-in parser when neither Content-Length nor chunked is set
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        val postData = files["postData"] ?: return ByteArray(0)
+        val bytes = postData.toByteArray(Charsets.UTF_8)
+        if (bytes.size > maxBytes) {
+            throw IllegalArgumentException("Payload exceeds ${maxBytes / (1024 * 1024)} MB limit")
+        }
+        return bytes
+    }
+
+    private fun jsonResponse(status: Response.Status, obj: JSONObject): Response =
+        newFixedLengthResponse(status, MIME_JSON, obj.toString())
+
+    companion object {
+        const val LOCAL_HOST = "127.0.0.1"
+        private const val MIME_JSON = "application/json; charset=utf-8"
+        private const val MAX_JSON_BYTES = 8 * 1024 * 1024
+        private const val MAX_ASSET_BYTES = 25 * 1024 * 1024
+    }
+}

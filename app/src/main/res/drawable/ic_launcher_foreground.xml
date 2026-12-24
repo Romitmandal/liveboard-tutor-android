@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Whiteboard rounded frame -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M31,32h46c4.4,0 8,3.6 8,8v28c0,4.4 -3.6,8 -8,8h-46c-4.4,0 -8,-3.6 -8,-8v-28c0,-4.4 3.6,-8 8,-8z" />
+    <!-- Diagram box 1 -->
+    <path
+        android:fillColor="#E0E7FF"
+        android:pathData="M33,44h16c1.6,0 3,1.4 3,3v10c0,1.6 -1.4,3 -3,3h-16c-1.6,0 -3,-1.4 -3,-3v-10c0,-1.6 1.4,-3 3,-3z"
+        android:strokeColor="#4F46E5"
+        android:strokeWidth="2.5" />
+    <!-- Arrow -->
+    <path
+        android:pathData="M53,52 L60,52 M57.5,49 L61,52 L57.5,55"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.8" />
+    <!-- Diagram box 2 -->
+    <path
+        android:fillColor="#D1FAE5"
+        android:pathData="M65,44h11c1.6,0 3,1.4 3,3v10c0,1.6 -1.4,3 -3,3h-11c-1.6,0 -3,-1.4 -3,-3v-10c0,-1.6 1.4,-3 3,-3z"
+        android:strokeColor="#059669"
+        android:strokeWidth="2.5" />
+    <!-- Live spark dot -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M78,38 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <!-- Bottom stand line -->
+    <path
+        android:pathData="M42,81 L66,81"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.8"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+</vector>
