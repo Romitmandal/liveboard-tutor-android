@@ -155,11 +155,13 @@ object LessonParser {
         persistedObj.remove("startStepIndex")
         persistedObj.remove("autoPlay")
 
+        val notebookVersion = root.optInt("notebookVersion", 0)
         return Lesson(
             lessonId = lessonId,
             title = title,
             steps = steps,
             rawJson = persistedObj.toString(2),
+            notebookVersion = notebookVersion,
         )
     }
 
@@ -216,6 +218,18 @@ object LessonParser {
             elements.add(parseElement(elObj, j))
         }
 
+        val blocksArray = stepObj.optJSONArray("blocks")
+        val blocks: List<NotebookBlock>? = if (blocksArray != null) {
+            val parsedBlocks = ArrayList<NotebookBlock>(blocksArray.length())
+            for (k in 0 until blocksArray.length()) {
+                val bObj = blocksArray.optJSONObject(k) ?: continue
+                parsedBlocks.add(parseNotebookBlock(bObj, k))
+            }
+            parsedBlocks
+        } else {
+            null
+        }
+
         return LessonStep(
             id = stepId,
             label = label,
@@ -227,7 +241,94 @@ object LessonParser {
             isDoubt = isDoubt,
             words = words,
             elements = elements,
+            blocks = blocks,
         )
+    }
+
+    private fun parseNotebookBlock(obj: JSONObject, index: Int): NotebookBlock {
+        val id = obj.optString("id", "blk_${index + 1}").ifBlank { "blk_${index + 1}" }
+        val type = BlockType.fromRaw(obj.optString("type", "paragraph"))
+        val text = obj.optStringOrNull("text")
+            ?: obj.optStringOrNull("content")
+            ?: obj.optStringOrNull("body")
+            ?: obj.optStringOrNull("explanation")
+            ?: ""
+        val term = obj.optStringOrNull("term")
+            ?: obj.optStringOrNull("title")
+            ?: obj.optStringOrNull("label")
+        val imagePath = obj.optStringOrNull("imagePath")
+            ?: obj.optStringOrNull("imageFile")
+            ?: obj.optStringOrNull("image")
+            ?: obj.optStringOrNull("src")
+        val caption = obj.optStringOrNull("caption")
+        val rawAspect = obj.optDouble("aspectRatio", 1.45).toFloat()
+        val aspectRatio = if (rawAspect.isFinite() && rawAspect > 0f) {
+            rawAspect.coerceIn(0.55f, 3.0f)
+        } else {
+            1.45f
+        }
+        val colorHex = obj.optStringOrNull("color") ?: obj.optStringOrNull("colorHex")
+
+        val itemsArray = obj.optJSONArray("items") ?: obj.optJSONArray("bullets")
+        val items = parseNotebookListItems(itemsArray, id)
+
+        val startFrac = obj.optDouble("startFrac", 0.0).toFloat().coerceIn(0f, 0.999f)
+        val rawEndFrac = obj.optDouble("endFrac", 1.0).toFloat().coerceIn(0.001f, 1f)
+        val endFrac = maxOf(startFrac + 0.001f, rawEndFrac).coerceAtMost(1f)
+        val startMs = obj.optLongOrNull("startMs")?.takeIf { it >= 0L }
+        val endMs = obj.optLongOrNull("endMs")?.takeIf { it >= 0L }
+        val speechAnchor = parseSpeechAnchor(obj)
+
+        return NotebookBlock(
+            id = id,
+            type = type,
+            text = text,
+            term = term,
+            items = items,
+            imagePath = imagePath,
+            caption = caption,
+            aspectRatio = aspectRatio,
+            colorHex = colorHex,
+            startFrac = startFrac,
+            endFrac = endFrac,
+            startMs = startMs,
+            endMs = endMs,
+            speechAnchor = speechAnchor,
+        )
+    }
+
+    private fun parseNotebookListItems(array: JSONArray?, blockId: String): List<NotebookListItem> {
+        if (array == null || array.length() == 0) return emptyList()
+        val result = ArrayList<NotebookListItem>(array.length())
+        for (i in 0 until array.length()) {
+            val raw = array.opt(i) ?: continue
+            when (raw) {
+                is String -> {
+                    val trimmed = raw.trim()
+                    if (trimmed.isNotEmpty()) {
+                        result.add(NotebookListItem(id = "${blockId}_it_$i", text = trimmed))
+                    }
+                }
+                is JSONObject -> {
+                    val itemText = raw.optStringOrNull("text")
+                        ?: raw.optStringOrNull("content")
+                        ?: continue
+                    val itemId = raw.optString("id", "${blockId}_it_$i").ifBlank { "${blockId}_it_$i" }
+                    result.add(
+                        NotebookListItem(
+                            id = itemId,
+                            text = itemText,
+                            startMs = raw.optLongOrNull("startMs")?.takeIf { it >= 0L },
+                            endMs = raw.optLongOrNull("endMs")?.takeIf { it >= 0L },
+                            startFrac = raw.optDoubleOrNull("startFrac")?.toFloat()?.coerceIn(0f, 0.999f),
+                            endFrac = raw.optDoubleOrNull("endFrac")?.toFloat()?.coerceIn(0.001f, 1f),
+                            speechAnchor = parseSpeechAnchor(raw),
+                        )
+                    )
+                }
+            }
+        }
+        return result
     }
 
     private fun parseWords(array: JSONArray?): List<TimedWord> {

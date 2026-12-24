@@ -47,6 +47,12 @@ data class BoardPalette(
     val doubtActiveText: Color,
     val doubtChipBg: Color,
     val doubtChipBorder: Color,
+    val notebookRuleLine: Color,
+    val notebookMarginLine: Color,
+    val notebookGrainTint: Color,
+    val notebookExamBar: Color,
+    val notebookExamBg: Color,
+    val notebookBullet: Color,
 )
 
 /**
@@ -73,6 +79,12 @@ val WarmPaperPalette = BoardPalette(
     doubtActiveText = Color(0xFFFFFEFA),
     doubtChipBg = Color(0xFFF2CC52).copy(alpha = 0.24f),
     doubtChipBorder = Color(0xFFB04A3C).copy(alpha = 0.55f),
+    notebookRuleLine = Color(0xFFEAE5D9),
+    notebookMarginLine = Color(0xFFE8C9BE),
+    notebookGrainTint = Color(0xFF7A6E5C),
+    notebookExamBar = Color(0xFFB04A3C),
+    notebookExamBg = Color(0xFFF6ECE6),
+    notebookBullet = Color(0xFF2F5D8C),
 )
 
 /**
@@ -99,6 +111,12 @@ val MatteSlatePalette = BoardPalette(
     doubtActiveText = Color(0xFF242B2E),
     doubtChipBg = Color(0xFFD9BE6A).copy(alpha = 0.20f),
     doubtChipBorder = Color(0xFFE29C89).copy(alpha = 0.60f),
+    notebookRuleLine = Color(0xFF323C40),
+    notebookMarginLine = Color(0xFF4A3E3B),
+    notebookGrainTint = Color(0xFFD2D8DC),
+    notebookExamBar = Color(0xFFE29C89),
+    notebookExamBg = Color(0xFF322B2A),
+    notebookBullet = Color(0xFF93B7D1),
 )
 
 val LocalBoardPalette = staticCompositionLocalOf { WarmPaperPalette }

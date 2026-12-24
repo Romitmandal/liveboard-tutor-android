@@ -63,6 +63,20 @@ data class WordSpanMatch(
     val endMs: Long,
 )
 
+data class BlockTiming(
+    val startMs: Long,
+    val endMs: Long,
+    val durationMs: Long,
+    val hasWordCue: Boolean,
+    val itemTimings: List<ItemTiming> = emptyList(),
+)
+
+data class ItemTiming(
+    val startMs: Long,
+    val endMs: Long,
+    val durationMs: Long,
+)
+
 object ElementPacing {
 
     fun normalizeWordToken(raw: String): String =
@@ -405,4 +419,153 @@ object ElementPacing {
 
     val HIDDEN_STAGE = ElementStageProgress(0f, 0f, 0f, 0f, 0f, 0f, 0f)
     val COMPLETED_STAGE = ElementStageProgress(1f, 1f, 1f, 1f, 1f, 1f, 1f)
+
+    /**
+     * Resolves deterministic timing windows for every block inside a Notebook step.
+     * Priority per block:
+     * 1) explicit startMs / endMs
+     * 2) speechAnchor (startWord / endWord) matched against step.words with 150ms lead-in
+     * 3) explicit startFrac / endFrac
+     * 4) automatic proportional stagger if blocks omit all explicit cues.
+     */
+    fun resolveStepBlockTimings(
+        blocks: List<NotebookBlock>,
+        step: LessonStep,
+        stepDurationMs: Long,
+    ): Map<String, BlockTiming> {
+        if (blocks.isEmpty()) return emptyMap()
+        val safeDuration = stepDurationMs.coerceAtLeast(1000L)
+        val hasAnyExplicitCue = blocks.any { b ->
+            b.startMs != null || b.endMs != null || b.speechAnchor != null ||
+                b.startFrac > 0.001f || b.endFrac < 0.999f
+        }
+
+        val weights = if (!hasAnyExplicitCue && blocks.size > 1) {
+            blocks.map { estimateBlockWeight(it) }
+        } else {
+            emptyList()
+        }
+        val totalWeight = weights.sum().coerceAtLeast(1f)
+
+        val result = LinkedHashMap<String, BlockTiming>(blocks.size)
+        var cursorFrac = 0f
+        blocks.forEachIndexed { idx, block ->
+            val (fallbackStartFrac, fallbackEndFrac) = if (!hasAnyExplicitCue && blocks.size > 1) {
+                val share = weights[idx] / totalWeight
+                val s = cursorFrac
+                val e = (cursorFrac + share).coerceAtMost(1f)
+                cursorFrac = e
+                s to maxOf(s + 0.04f, e).coerceAtMost(1f)
+            } else {
+                block.startFrac.coerceIn(0f, 0.999f) to
+                    maxOf(block.startFrac + 0.02f, block.endFrac).coerceAtMost(1f)
+            }
+
+            val startMatch = block.speechAnchor?.startWord?.takeIf { it.isNotBlank() }?.let { query ->
+                if (step.words.isNotEmpty()) findWordMatch(step.words, query, searchFrom = 0) else null
+            }
+            val startMs = when {
+                block.startMs != null && block.startMs >= 0L -> block.startMs
+                startMatch != null -> (startMatch.startMs - CUE_LEAD_IN_MS).coerceAtLeast(0L)
+                else -> (fallbackStartFrac * safeDuration).toLong()
+            }.coerceIn(0L, safeDuration)
+
+            val endMatch = block.speechAnchor?.endWord?.takeIf { it.isNotBlank() }?.let { query ->
+                if (step.words.isNotEmpty()) findWordMatch(step.words, query, searchFrom = startMatch?.startIndex ?: 0) else null
+            }
+            val rawEndMs = when {
+                block.endMs != null && block.endMs > startMs -> block.endMs
+                endMatch != null && endMatch.endMs > startMs -> endMatch.endMs
+                else -> (fallbackEndFrac * safeDuration).toLong()
+            }
+            val minDuration = when (block.type) {
+                BlockType.HEADING, BlockType.SUBHEADING -> 380L
+                BlockType.DIAGRAM -> 480L
+                BlockType.BULLET_LIST -> (block.items.size * 340L).coerceAtLeast(450L)
+                else -> 420L
+            }
+            val endMs = maxOf(rawEndMs, startMs + minDuration).coerceAtMost(safeDuration.coerceAtLeast(startMs + 250L))
+            val durationMs = (endMs - startMs).coerceAtLeast(250L)
+
+            val itemTimings = resolveListItemTimings(block, step, startMs, endMs)
+            result[block.id] = BlockTiming(
+                startMs = startMs,
+                endMs = endMs,
+                durationMs = durationMs,
+                hasWordCue = startMatch != null || endMatch != null,
+                itemTimings = itemTimings,
+            )
+        }
+        return result
+    }
+
+    private fun resolveListItemTimings(
+        block: NotebookBlock,
+        step: LessonStep,
+        blockStartMs: Long,
+        blockEndMs: Long,
+    ): List<ItemTiming> {
+        if (block.type != BlockType.BULLET_LIST || block.items.isEmpty()) return emptyList()
+        val blockDuration = (blockEndMs - blockStartMs).coerceAtLeast(300L)
+        val count = block.items.size
+        val weights = block.items.map { it.text.length.coerceAtLeast(10).toFloat() }
+        val totalW = weights.sum().coerceAtLeast(1f)
+        var cursorMs = blockStartMs
+        return block.items.mapIndexed { idx, item ->
+            val startMatch = item.speechAnchor?.startWord?.takeIf { it.isNotBlank() }?.let { query ->
+                if (step.words.isNotEmpty()) findWordMatch(step.words, query, searchFrom = 0) else null
+            }
+            val shareMs = ((weights[idx] / totalW) * blockDuration).toLong().coerceAtLeast(240L)
+            val sMs = when {
+                item.startMs != null && item.startMs >= 0L -> item.startMs
+                startMatch != null -> (startMatch.startMs - CUE_LEAD_IN_MS).coerceAtLeast(blockStartMs)
+                item.startFrac != null -> blockStartMs + (item.startFrac.coerceIn(0f, 0.99f) * blockDuration).toLong()
+                else -> cursorMs
+            }.coerceIn(blockStartMs, blockEndMs)
+
+            val endMatch = item.speechAnchor?.endWord?.takeIf { it.isNotBlank() }?.let { query ->
+                if (step.words.isNotEmpty()) findWordMatch(step.words, query, searchFrom = startMatch?.startIndex ?: 0) else null
+            }
+            val eMs = when {
+                item.endMs != null && item.endMs > sMs -> item.endMs
+                endMatch != null && endMatch.endMs > sMs -> endMatch.endMs
+                item.endFrac != null -> blockStartMs + (item.endFrac.coerceIn(0.01f, 1f) * blockDuration).toLong()
+                idx == count - 1 -> blockEndMs
+                else -> (sMs + shareMs).coerceAtMost(blockEndMs)
+            }.coerceAtLeast(sMs + 220L)
+            cursorMs = (sMs + shareMs).coerceAtMost(blockEndMs)
+            ItemTiming(
+                startMs = sMs,
+                endMs = eMs,
+                durationMs = (eMs - sMs).coerceAtLeast(220L),
+            )
+        }
+    }
+
+    private fun estimateBlockWeight(block: NotebookBlock): Float = when (block.type) {
+        BlockType.HEADING -> (block.text.length * 1.1f).coerceIn(18f, 45f)
+        BlockType.SUBHEADING -> (block.text.length * 1.0f).coerceIn(14f, 36f)
+        BlockType.PARAGRAPH -> block.text.length.coerceIn(22, 120).toFloat()
+        BlockType.BULLET_LIST -> block.items.sumOf { it.text.length.coerceAtLeast(12) }.coerceIn(28, 160).toFloat()
+        BlockType.DEFINITION -> ((block.term.orEmpty().length + block.text.length) * 1.05f).coerceIn(24f, 110f)
+        BlockType.HIGHLIGHT_NOTE -> block.text.length.coerceIn(20, 100).toFloat()
+        BlockType.EXAM_POINT -> block.text.length.coerceIn(22, 110).toFloat()
+        BlockType.DIAGRAM -> 38f
+    }
+
+    /**
+     * Smooth eased progress in [0f, 1f] for a block or bullet item window.
+     */
+    fun computeWindowProgress(
+        startMs: Long,
+        durationMs: Long,
+        positionMs: Long,
+        stepCompleted: Boolean,
+    ): Float {
+        if (stepCompleted) return 1f
+        if (positionMs < startMs) return 0f
+        val safeDur = durationMs.coerceAtLeast(1L).toFloat()
+        val raw = ((positionMs - startMs).toFloat() / safeDur).coerceIn(0f, 1f)
+        return MarkerEasing.transform(raw)
+    }
 }
