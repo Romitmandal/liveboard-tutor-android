@@ -1,6 +1,7 @@
 package com.romit.liveboardtutor.server
 
 import com.romit.liveboardtutor.data.BridgePreferences
+import com.romit.liveboardtutor.data.DiagramAnchor
 import com.romit.liveboardtutor.data.DiagramAnchorStore
 import com.romit.liveboardtutor.data.LessonParser
 import com.romit.liveboardtutor.data.LessonRepository
@@ -76,6 +77,11 @@ class LocalBridgeServer(
                     handleUpload(session)
                 }
 
+                method == Method.POST && uri == "/anchors" -> {
+                    onEndpointHit("POST /anchors")
+                    handleSaveAnchors(session)
+                }
+
                 else -> {
                     jsonResponse(
                         Response.Status.NOT_FOUND,
@@ -83,7 +89,7 @@ class LocalBridgeServer(
                             .put("error", "Unknown endpoint")
                             .put("method", method.name)
                             .put("path", uri)
-                            .put("endpoints", org.json.JSONArray(listOf("GET /ping", "GET /state", "POST /pause", "POST /resume", "POST /draw", "POST /insert-step", "POST /upload")))
+                            .put("endpoints", org.json.JSONArray(listOf("GET /ping", "GET /state", "POST /pause", "POST /resume", "POST /draw", "POST /insert-step", "POST /upload", "POST /anchors")))
                     )
                 }
             }
@@ -218,6 +224,119 @@ class LocalBridgeServer(
                 .put("bytes", savedBytes)
                 .put("savedPath", saved.absolutePath)
         )
+    }
+
+    private fun handleSaveAnchors(session: IHTTPSession): Response {
+        val rawBytes = readBodyBytes(session, MAX_JSON_BYTES)
+        val body = rawBytes.toString(Charsets.UTF_8).trim()
+        if (body.isEmpty()) {
+            throw IllegalArgumentException("Request body is empty")
+        }
+        val root = JSONObject(body)
+
+        val diagramsArr = root.optJSONArray("diagrams")
+        if (diagramsArr != null) {
+            if (diagramsArr.length() == 0) {
+                throw IllegalArgumentException("Field 'diagrams' must not be empty")
+            }
+            val batch = ArrayList<Pair<String, List<DiagramAnchor>>>(diagramsArr.length())
+            for (i in 0 until diagramsArr.length()) {
+                val entryObj = diagramsArr.optJSONObject(i)
+                    ?: throw IllegalArgumentException("diagrams[$i] must be an object")
+                batch.add(parseDiagramAnchorsEntry(entryObj, prefix = "diagrams[$i]."))
+            }
+            var totalSaved = 0
+            val savedMap = JSONObject()
+            for ((diagramName, anchors) in batch) {
+                anchorStore.saveAnchors(diagramName, anchors)
+                val persistedCount = anchorStore.loadAnchors(diagramName).size
+                savedMap.put(diagramName, persistedCount)
+                totalSaved += persistedCount
+            }
+            return jsonResponse(
+                Response.Status.OK,
+                JSONObject()
+                    .put("status", "ok")
+                    .put("diagramCount", batch.size)
+                    .put("savedCount", totalSaved)
+                    .put("saved", savedMap)
+            )
+        }
+
+        val (diagramName, anchors) = parseDiagramAnchorsEntry(root, prefix = "")
+        val savedFile = anchorStore.saveAnchors(diagramName, anchors)
+        val persistedCount = anchorStore.loadAnchors(diagramName).size
+        return jsonResponse(
+            Response.Status.OK,
+            JSONObject()
+                .put("status", "ok")
+                .put("diagram", diagramName)
+                .put("savedCount", persistedCount)
+                .put("savedPath", savedFile.absolutePath)
+        )
+    }
+
+    private fun parseDiagramAnchorsEntry(
+        obj: JSONObject,
+        prefix: String,
+    ): Pair<String, List<DiagramAnchor>> {
+        val rawDiagram = obj.optString("diagram", "").trim()
+        if (rawDiagram.isEmpty() ||
+            rawDiagram.contains('/') ||
+            rawDiagram.contains('\\') ||
+            rawDiagram.contains("..") ||
+            DiagramAnchorStore.sanitizeDiagramKey(rawDiagram) == null
+        ) {
+            throw IllegalArgumentException("Invalid or unsafe ${prefix}diagram filename: '$rawDiagram'")
+        }
+        val anchorsArr = obj.optJSONArray("anchors")
+            ?: throw IllegalArgumentException("Missing required array: ${prefix}anchors")
+
+        val anchors = ArrayList<DiagramAnchor>(anchorsArr.length())
+        for (i in 0 until anchorsArr.length()) {
+            val aObj = anchorsArr.optJSONObject(i)
+                ?: throw IllegalArgumentException("${prefix}anchors[$i] must be an object")
+            val normName = DiagramAnchorStore.normalizeAnchorName(aObj.optString("name", ""))
+            if (normName.isEmpty()) {
+                throw IllegalArgumentException("${prefix}anchors[$i].name is required")
+            }
+            val rawX = aObj.optDouble("x", Double.NaN).toFloat()
+            val rawY = aObj.optDouble("y", Double.NaN).toFloat()
+            if (!rawX.isFinite() || !rawY.isFinite()) {
+                throw IllegalArgumentException("${prefix}anchors[$i] requires finite numeric x and y")
+            }
+            val hasW = aObj.has("w") && !aObj.isNull("w")
+            val hasH = aObj.has("h") && !aObj.isNull("h")
+            val w = if (hasW) {
+                val rawW = aObj.optDouble("w", Double.NaN).toFloat()
+                if (!rawW.isFinite() || rawW <= 0f) {
+                    throw IllegalArgumentException("${prefix}anchors[$i].w must be finite and > 0")
+                }
+                rawW.coerceIn(0.01f, 1f)
+            } else null
+            val h = if (hasH) {
+                val rawH = aObj.optDouble("h", Double.NaN).toFloat()
+                if (!rawH.isFinite() || rawH <= 0f) {
+                    throw IllegalArgumentException("${prefix}anchors[$i].h must be finite and > 0")
+                }
+                rawH.coerceIn(0.01f, 1f)
+            } else null
+            val label = if (aObj.has("label") && !aObj.isNull("label")) {
+                aObj.optString("label", "").trim().takeIf { it.isNotEmpty() }
+            } else null
+
+            anchors.add(
+                DiagramAnchor(
+                    name = normName,
+                    x = rawX.coerceIn(0f, 1f),
+                    y = rawY.coerceIn(0f, 1f),
+                    w = if (w != null && h != null) w else null,
+                    h = if (w != null && h != null) h else null,
+                    label = label,
+                )
+            )
+        }
+        return rawDiagram to anchors
     }
 
     /**
