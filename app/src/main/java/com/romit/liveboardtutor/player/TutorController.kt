@@ -11,12 +11,15 @@ import android.os.PowerManager
 import android.os.SystemClock
 import com.romit.liveboardtutor.data.BridgePreferences
 import com.romit.liveboardtutor.data.BridgeStateSnapshot
+import com.romit.liveboardtutor.data.ElementPacing
 import com.romit.liveboardtutor.data.Lesson
 import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.data.LessonStep
 import com.romit.liveboardtutor.data.TutorUiState
+import com.romit.liveboardtutor.data.collectNotebookStepSlice
 import com.romit.liveboardtutor.data.collectPreviousStepElements
 import com.romit.liveboardtutor.data.isElementVisibleAt
+import com.romit.liveboardtutor.data.resolveStepBlocksForNotebook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,9 +99,10 @@ class TutorController(
     }
 
     init {
-        val demo = repository.ensureDemoLessonExists()
+        repository.ensureDemoLessonExists()
+        val notebookDemo = repository.ensureNotebookDemoExists()
         val initialId = preferences.lastLessonId
-        val initialLesson = initialId?.let { repository.loadLesson(it) } ?: demo
+        val initialLesson = initialId?.let { repository.loadLesson(it) } ?: notebookDemo
         loadLessonInternal(
             lesson = initialLesson,
             startStepIndex = 0,
@@ -807,6 +811,25 @@ class TutorController(
         isPlaying: Boolean,
         isDwellingNow: Boolean,
     ): List<String> {
+        if (lesson.isNotebookMode) {
+            val slice = collectNotebookStepSlice(lesson.steps, stepIndex)
+            val ids = ArrayList<String>()
+            for ((idx, s) in slice) {
+                val blocks = resolveStepBlocksForNotebook(s)
+                if (idx < stepIndex || isDwellingNow || (durationMs > 0L && positionMs >= durationMs)) {
+                    blocks.forEach { ids.add(it.id) }
+                } else {
+                    val timings = ElementPacing.resolveStepBlockTimings(blocks, s, durationMs)
+                    for (b in blocks) {
+                        val t = timings[b.id] ?: continue
+                        if (positionMs >= t.startMs && (isPlaying || positionMs > 0L)) {
+                            ids.add(b.id)
+                        }
+                    }
+                }
+            }
+            return ids
+        }
         val previous = collectPreviousStepElements(lesson.steps, stepIndex).map { it.id }
         val current = step.elements
             .filter { isElementVisibleAt(positionMs, durationMs, isPlaying, it, step, isDwellingNow) }
