@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -91,6 +92,7 @@ import com.romit.liveboardtutor.data.collectNotebookStepSlice
 import com.romit.liveboardtutor.data.resolveStepBlocksForNotebook
 import com.romit.liveboardtutor.player.PlaybackClockAnchor
 import com.romit.liveboardtutor.ui.AppIcons
+import com.romit.liveboardtutor.ui.canvas.ReusablePathDrawer
 import com.romit.liveboardtutor.ui.theme.BoardFontFamily
 import com.romit.liveboardtutor.ui.theme.BoardPalette
 import com.romit.liveboardtutor.ui.theme.LocalBoardPalette
@@ -651,18 +653,24 @@ private fun NotebookBlockRenderer(
 
         BlockType.PARAGRAPH -> DevanagariRevealText(
             text = block.text,
-            style = TextStyle(
-                fontFamily = UiFontFamily,
-                fontWeight = FontWeight.Normal,
-                fontSize = if (compactMode) 13.5.sp else 14.5.sp,
-                lineHeight = if (compactMode) 20.5.sp else 22.sp,
-                color = palette.inkMain,
-                platformStyle = PlatformTextStyle(includeFontPadding = true),
-            ),
+            style = remember(palette.inkMain, compactMode) {
+                TextStyle(
+                    fontFamily = UiFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = if (compactMode) 13.5.sp else 14.5.sp,
+                    lineHeight = if (compactMode) 20.5.sp else 22.sp,
+                    color = palette.inkMain,
+                    platformStyle = PlatformTextStyle(includeFontPadding = true),
+                )
+            },
             textMeasurer = textMeasurer,
             progressProvider = progressProvider,
             penDotColor = accent,
             showPenDot = isActiveStep && isPlaying,
+            emphasis = block.emphasis,
+            emphasisWashColor = palette.highlighter,
+            emphasisUnderlineColor = accent,
+            emphasisAlpha = if (palette.isDark) 0.22f else 0.28f,
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -686,6 +694,7 @@ private fun NotebookBlockRenderer(
             textMeasurer = textMeasurer,
             isActiveStep = isActiveStep,
             isPlaying = isPlaying,
+            emphasis = block.emphasis,
             progressProvider = progressProvider,
         )
 
@@ -714,6 +723,58 @@ private fun NotebookBlockRenderer(
             block = block,
             palette = palette,
             loadedImage = loadedImage,
+            progressProvider = progressProvider,
+        )
+
+        BlockType.TABLE -> TableBlock(
+            block = block,
+            accent = accent,
+            palette = palette,
+            compactMode = compactMode,
+            textMeasurer = textMeasurer,
+            isActiveStep = isActiveStep,
+            isPlaying = isPlaying,
+            progressProvider = progressProvider,
+        )
+
+        BlockType.VERSUS -> VersusBlock(
+            block = block,
+            palette = palette,
+            compactMode = compactMode,
+            textMeasurer = textMeasurer,
+            isActiveStep = isActiveStep,
+            isPlaying = isPlaying,
+            progressProvider = progressProvider,
+        )
+
+        BlockType.MINDMAP -> MindMapBlock(
+            block = block,
+            palette = palette,
+            compactMode = compactMode,
+            textMeasurer = textMeasurer,
+            isActiveStep = isActiveStep,
+            isPlaying = isPlaying,
+            progressProvider = progressProvider,
+        )
+
+        BlockType.BRACE -> BraceBlock(
+            block = block,
+            palette = palette,
+            compactMode = compactMode,
+            textMeasurer = textMeasurer,
+            isActiveStep = isActiveStep,
+            isPlaying = isPlaying,
+            progressProvider = progressProvider,
+        )
+
+        BlockType.DOODLE -> DoodleBlock(
+            block = block,
+            accent = if (block.colorHex.isNullOrBlank()) palette.accentBlue else accent,
+            palette = palette,
+            compactMode = compactMode,
+            textMeasurer = textMeasurer,
+            isActiveStep = isActiveStep,
+            isPlaying = isPlaying,
             progressProvider = progressProvider,
         )
     }
@@ -750,40 +811,50 @@ private fun HeadingBlock(
             showPenDot = isActiveStep && isPlaying,
             modifier = Modifier.fillMaxWidth(),
         )
-        // Animated left-to-right marker underline + small end dot
-        Canvas(
+        // Animated left-to-right marker underline + small end dot (cached Path, zero per-frame alloc)
+        val density = LocalDensity.current
+        val pathDrawer = remember { ReusablePathDrawer() }
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(9.dp),
         ) {
-            val raw = progressProvider()
-            val ulT = ((raw - 0.68f) / 0.32f).coerceIn(0f, 1f)
-            if (ulT <= 0.01f) return@Canvas
-            val maxW = (size.width * 0.74f).coerceAtLeast(48.dp.toPx())
-            val endX = maxW * ulT
-            val baseY = size.height * 0.45f
-            val path = Path().apply {
-                moveTo(0f, baseY)
-                val segs = 12
-                for (i in 1..segs) {
-                    val f = i.toFloat() / segs.toFloat()
-                    val x = endX * f
-                    val wave = sin(f * Math.PI * 2.5).toFloat() * 1.1.dp.toPx()
-                    lineTo(x, baseY + wave)
+            val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(48f) }
+            val heightPx = with(density) { 9.dp.toPx() }
+            val waveAmpPx = with(density) { 1.1.dp.toPx() }
+            val minMaxW = with(density) { 48.dp.toPx() }
+            val maxW = (widthPx * 0.74f).coerceAtLeast(minMaxW).coerceAtMost(widthPx)
+            val baseY = heightPx * 0.45f
+            val underlinePath = remember(text, maxW, baseY, waveAmpPx) {
+                Path().apply {
+                    moveTo(0f, baseY)
+                    val segs = 12
+                    for (i in 1..segs) {
+                        val f = i.toFloat() / segs.toFloat()
+                        val x = maxW * f
+                        val wave = sin(f * Math.PI * 2.5).toFloat() * waveAmpPx
+                        lineTo(x, baseY + wave)
+                    }
                 }
             }
-            drawPath(
-                path = path,
-                color = accent.copy(alpha = 0.85f),
-                style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-            if (ulT > 0.90f) {
-                val dotAlpha = ((ulT - 0.90f) / 0.10f).coerceIn(0f, 1f)
-                drawCircle(
-                    color = accent.copy(alpha = 0.95f * dotAlpha),
-                    radius = 2.8.dp.toPx(),
-                    center = Offset((endX + 7.dp.toPx()).coerceAtMost(size.width - 3.dp.toPx()), baseY),
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val raw = progressProvider()
+                val ulT = ((raw - 0.68f) / 0.32f).coerceIn(0f, 1f)
+                if (ulT <= 0.01f) return@Canvas
+                val seg = pathDrawer.measureSegment(underlinePath, ulT) ?: return@Canvas
+                drawPath(
+                    path = seg,
+                    color = accent.copy(alpha = 0.85f),
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
+                if (ulT > 0.90f) {
+                    val dotAlpha = ((ulT - 0.90f) / 0.10f).coerceIn(0f, 1f)
+                    drawCircle(
+                        color = accent.copy(alpha = 0.95f * dotAlpha),
+                        radius = 2.8.dp.toPx(),
+                        center = Offset((maxW + 7.dp.toPx()).coerceAtMost(size.width - 3.dp.toPx()), baseY),
+                    )
+                }
             }
         }
     }
@@ -894,6 +965,10 @@ private fun BulletListBlock(
                     progressProvider = { itemProgressProvider(idx) },
                     penDotColor = accent,
                     showPenDot = isActiveStep && isPlaying,
+                    emphasis = item.emphasis ?: block.emphasis,
+                    emphasisWashColor = palette.highlighter,
+                    emphasisUnderlineColor = accent,
+                    emphasisAlpha = if (palette.isDark) 0.22f else 0.28f,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -911,6 +986,7 @@ private fun DefinitionBlock(
     textMeasurer: TextMeasurer,
     isActiveStep: Boolean,
     isPlaying: Boolean,
+    emphasis: List<String>?,
     progressProvider: () -> Float,
 ) {
     val termStyle = remember(accent, compactMode) {
@@ -992,6 +1068,10 @@ private fun DefinitionBlock(
                 },
                 penDotColor = accent,
                 showPenDot = isActiveStep && isPlaying,
+                emphasis = emphasis,
+                emphasisWashColor = palette.highlighter,
+                emphasisUnderlineColor = accent,
+                emphasisAlpha = if (palette.isDark) 0.22f else 0.28f,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1201,13 +1281,79 @@ private fun DiagramBlock(
     }
 }
 
+internal data class EmphasisSpanRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+internal fun computeEmphasisRects(
+    text: String,
+    emphasis: List<String>?,
+    layout: TextLayoutResult,
+): List<EmphasisSpanRect> {
+    if (text.isEmpty() || emphasis.isNullOrEmpty() || layout.lineCount <= 0) return emptyList()
+    val result = ArrayList<EmphasisSpanRect>()
+    for (rawKw in emphasis) {
+        val kw = rawKw.trim()
+        if (kw.isEmpty()) continue
+        var searchFrom = 0
+        while (searchFrom < text.length) {
+            val matchStart = text.indexOf(kw, startIndex = searchFrom, ignoreCase = true)
+            if (matchStart < 0) break
+            val matchEnd = (matchStart + kw.length).coerceAtMost(text.length)
+            if (matchEnd > matchStart) {
+                val startLine = layout.getLineForOffset(matchStart).coerceIn(0, layout.lineCount - 1)
+                val endLine = layout.getLineForOffset((matchEnd - 1).coerceAtLeast(matchStart))
+                    .coerceIn(startLine, layout.lineCount - 1)
+                for (line in startLine..endLine) {
+                    val lineStartOffset = layout.getLineStart(line)
+                    val lineEndOffset = layout.getLineEnd(line, visibleEnd = true).coerceAtLeast(lineStartOffset)
+                    val segStart = maxOf(matchStart, lineStartOffset).coerceIn(0, text.length)
+                    val segEnd = minOf(matchEnd, lineEndOffset).coerceIn(segStart, text.length)
+                    if (segEnd <= segStart) continue
+                    val lineLeftBound = layout.getLineLeft(line)
+                    val lineRightBound = layout.getLineRight(line)
+                    val rawX1 = runCatching {
+                        layout.getHorizontalPosition(segStart, usePrimaryDirection = true)
+                    }.getOrDefault(lineLeftBound)
+                    val rawX2 = runCatching {
+                        if (segEnd >= lineEndOffset) {
+                            lineRightBound
+                        } else {
+                            layout.getHorizontalPosition(segEnd, usePrimaryDirection = true)
+                        }
+                    }.getOrDefault(lineRightBound)
+                    val l = minOf(rawX1, rawX2).coerceIn(lineLeftBound, lineRightBound)
+                    val r = maxOf(rawX1, rawX2).coerceIn(l, lineRightBound)
+                    if (r - l > 1f) {
+                        result.add(
+                            EmphasisSpanRect(
+                                left = l,
+                                top = layout.getLineTop(line),
+                                right = r,
+                                bottom = layout.getLineBottom(line),
+                            )
+                        )
+                    }
+                }
+            }
+            searchFrom = (matchStart + kw.length).coerceAtLeast(searchFrom + 1)
+        }
+    }
+    return result
+}
+
 /**
  * Caches TextLayoutResult per (text, style, maxWidthPx) via rememberTextMeasurer
  * and reveals lines sequentially left-to-right with generous vertical clipRect bleed
  * so Devanagari matras and conjuncts are never clipped.
+ * Supports optional inline [emphasis] keywords rendered with a safe alpha-blended
+ * highlighter wash and animated marker underline after the line reveals.
  */
 @Composable
-private fun DevanagariRevealText(
+internal fun DevanagariRevealText(
     text: String,
     style: TextStyle,
     textMeasurer: TextMeasurer,
@@ -1215,6 +1361,10 @@ private fun DevanagariRevealText(
     penDotColor: Color,
     showPenDot: Boolean,
     modifier: Modifier = Modifier,
+    emphasis: List<String>? = null,
+    emphasisWashColor: Color = Color(0xFFF2CC52),
+    emphasisUnderlineColor: Color = penDotColor,
+    emphasisAlpha: Float = 0.28f,
 ) {
     if (text.isEmpty()) return
     val density = LocalDensity.current
@@ -1228,17 +1378,52 @@ private fun DevanagariRevealText(
                 constraints = Constraints(maxWidth = maxW),
             )
         }
+        val emphasisRects = remember(text, emphasis, layout) {
+            computeEmphasisRects(text, emphasis, layout)
+        }
         val heightDp = with(density) { layout.size.height.toDp() }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(heightDp),
         ) {
-            val progress = progressProvider().coerceIn(0f, 1f)
-            if (progress <= 0.005f) return@Canvas
+            val rawProgress = progressProvider().coerceIn(0f, 1f)
+            if (rawProgress <= 0.005f) return@Canvas
+            val hasEmphasis = emphasisRects.isNotEmpty()
+            val textProgress = if (hasEmphasis) (rawProgress / 0.80f).coerceIn(0f, 1f) else rawProgress
+            val emphProgress = if (hasEmphasis) ((rawProgress - 0.66f) / 0.34f).coerceIn(0f, 1f) else 0f
+
+            // Safe alpha-blended inline highlighter wash behind text (no unlayered BlendMode.Multiply)
+            if (emphProgress > 0.01f) {
+                val corner = CornerRadius(3.dp.toPx())
+                val washColor = emphasisWashColor.copy(alpha = emphasisAlpha)
+                val ulColor = emphasisUnderlineColor.copy(alpha = 0.72f)
+                val ulStroke = 1.6.dp.toPx()
+                for (span in emphasisRects) {
+                    val spanW = (span.right - span.left) * emphProgress
+                    if (spanW <= 0.5f) continue
+                    val washTop = span.top + 1.dp.toPx()
+                    val washH = (span.bottom - span.top - 2.dp.toPx()).coerceAtLeast(4f)
+                    drawRoundRect(
+                        color = washColor,
+                        topLeft = Offset(span.left - 2.dp.toPx(), washTop),
+                        size = Size(spanW + 4.dp.toPx(), washH),
+                        cornerRadius = corner,
+                    )
+                    val ulY = (span.bottom - 1.dp.toPx()).coerceAtMost(size.height + 3.dp.toPx())
+                    drawLine(
+                        color = ulColor,
+                        start = Offset(span.left, ulY),
+                        end = Offset(span.left + spanW, ulY),
+                        strokeWidth = ulStroke,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+
             drawRevealTextLayout(
                 layout = layout,
-                progress = progress,
+                progress = textProgress,
                 topBleedPx = 8.dp.toPx(),
                 bottomBleedPx = 10.dp.toPx(),
                 penDotColor = penDotColor,
@@ -1248,23 +1433,25 @@ private fun DevanagariRevealText(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRevealTextLayout(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRevealTextLayout(
     layout: TextLayoutResult,
     progress: Float,
     topBleedPx: Float,
     bottomBleedPx: Float,
     penDotColor: Color,
     showPenDot: Boolean,
+    clipWidthPx: Float = size.width,
 ) {
     val lineCount = layout.lineCount
     if (lineCount <= 0) return
+    val maxRight = clipWidthPx.coerceAtLeast(layout.size.width.toFloat())
 
     if (progress >= 0.995f) {
         clipRect(
             left = -4f,
             top = -topBleedPx,
-            right = size.width + 6f,
-            bottom = size.height + bottomBleedPx,
+            right = maxRight + 6f,
+            bottom = layout.size.height + bottomBleedPx,
         ) {
             drawText(textLayoutResult = layout)
         }
@@ -1302,7 +1489,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRevealTextLayou
         clipRect(
             left = -4f,
             top = -topBleedPx,
-            right = size.width + 6f,
+            right = maxRight + 6f,
             bottom = completedBottom,
         ) {
             drawText(textLayoutResult = layout)
@@ -1316,7 +1503,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRevealTextLayou
         val lineW = (lineRight - lineLeft).coerceAtLeast(1f)
         val revealRight = lineLeft + lineW * activeLineT
         val clipTop = if (activeLine == 0) -topBleedPx else layout.getLineTop(activeLine) - 2f
-        val clipBottom = if (activeLine == lineCount - 1) size.height + bottomBleedPx else layout.getLineBottom(activeLine) + 2f
+        val clipBottom = if (activeLine == lineCount - 1) layout.size.height + bottomBleedPx else layout.getLineBottom(activeLine) + 2f
 
         clipRect(
             left = (lineLeft - 4f).coerceAtLeast(-4f),
@@ -1332,7 +1519,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRevealTextLayou
             drawCircle(
                 color = penDotColor.copy(alpha = 0.85f),
                 radius = 2.6.dp.toPx(),
-                center = Offset(revealRight.coerceIn(2f, size.width - 2f), dotY),
+                center = Offset(revealRight.coerceIn(2f, maxRight.coerceAtLeast(2f)), dotY),
             )
         }
     }

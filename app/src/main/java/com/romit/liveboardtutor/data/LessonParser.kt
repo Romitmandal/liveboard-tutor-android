@@ -279,6 +279,33 @@ object LessonParser {
         val endMs = obj.optLongOrNull("endMs")?.takeIf { it >= 0L }
         val speechAnchor = parseSpeechAnchor(obj)
 
+        // v1.4.1 optional inline emphasis & rich teacher writing fields
+        val emphasis = parseStringList(obj, "emphasis")
+        val heading = obj.optStringOrNull("heading")
+            ?: if (type == BlockType.TABLE) obj.optStringOrNull("title") else null
+        val headers = parseStringList(obj, "headers")
+        val rows = parseStringMatrix(obj.optJSONArray("rows"))
+
+        val leftTitle = obj.optStringOrNull("leftTitle")
+        val leftItems = parseStringList(obj, "leftItems")
+        val rightTitle = obj.optStringOrNull("rightTitle")
+        val rightItems = parseStringList(obj, "rightItems")
+        val centerLabel = obj.optStringOrNull("centerLabel")
+        val leftColor = obj.optStringOrNull("leftColor")
+        val rightColor = obj.optStringOrNull("rightColor")
+
+        val root = obj.optStringOrNull("root")
+        val branches = parseMindMapBranches(obj.optJSONArray("branches"))
+
+        val braceTitle = obj.optStringOrNull("braceTitle")
+            ?: if (type == BlockType.BRACE) obj.optStringOrNull("title") else null
+        val braceItems = parseStringList(obj, "braceItems")
+            ?: if (type == BlockType.BRACE && items.isNotEmpty()) items.map { it.text } else null
+        val braceColor = obj.optStringOrNull("braceColor") ?: if (type == BlockType.BRACE) colorHex else null
+
+        val icon = obj.optStringOrNull("icon")
+            ?: if (type == BlockType.DOODLE) obj.optStringOrNull("name") else null
+
         return NotebookBlock(
             id = id,
             type = type,
@@ -294,7 +321,79 @@ object LessonParser {
             startMs = startMs,
             endMs = endMs,
             speechAnchor = speechAnchor,
+            emphasis = emphasis,
+            heading = heading,
+            headers = headers,
+            rows = rows,
+            leftTitle = leftTitle,
+            leftItems = leftItems,
+            rightTitle = rightTitle,
+            rightItems = rightItems,
+            centerLabel = centerLabel,
+            leftColor = leftColor,
+            rightColor = rightColor,
+            root = root,
+            branches = branches,
+            braceTitle = braceTitle,
+            braceItems = braceItems,
+            braceColor = braceColor,
+            icon = icon,
         )
+    }
+
+    private fun parseStringList(obj: JSONObject, key: String): List<String>? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val arr = obj.optJSONArray(key)
+        if (arr == null) {
+            val single = obj.optStringOrNull(key)
+            return single?.let { listOf(it) }
+        }
+        if (arr.length() == 0) return null
+        val result = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val value = arr.optString(i, "").trim()
+            if (value.isNotEmpty()) {
+                result.add(value)
+            }
+        }
+        return result.takeIf { it.isNotEmpty() }
+    }
+
+    private fun parseStringMatrix(array: JSONArray?): List<List<String>>? {
+        if (array == null || array.length() == 0) return null
+        val rows = ArrayList<List<String>>(array.length())
+        for (i in 0 until array.length()) {
+            val rowArr = array.optJSONArray(i) ?: continue
+            val cells = ArrayList<String>(rowArr.length())
+            for (j in 0 until rowArr.length()) {
+                cells.add(if (rowArr.isNull(j)) "" else rowArr.optString(j, "").trim())
+            }
+            if (cells.any { it.isNotEmpty() }) {
+                rows.add(cells)
+            }
+        }
+        return rows.takeIf { it.isNotEmpty() }
+    }
+
+    private fun parseMindMapBranches(array: JSONArray?): List<MindMapBranch>? {
+        if (array == null || array.length() == 0) return null
+        val result = ArrayList<MindMapBranch>(array.length())
+        for (i in 0 until array.length()) {
+            val bObj = array.optJSONObject(i) ?: continue
+            val label = bObj.optStringOrNull("label")
+                ?: bObj.optStringOrNull("title")
+                ?: continue
+            val color = bObj.optStringOrNull("color") ?: bObj.optStringOrNull("colorHex")
+            val children = parseStringList(bObj, "children").orEmpty()
+            result.add(
+                MindMapBranch(
+                    label = label,
+                    colorHex = color,
+                    children = children,
+                )
+            )
+        }
+        return result.takeIf { it.isNotEmpty() }
     }
 
     private fun parseNotebookListItems(array: JSONArray?, blockId: String): List<NotebookListItem> {
@@ -323,6 +422,7 @@ object LessonParser {
                             startFrac = raw.optDoubleOrNull("startFrac")?.toFloat()?.coerceIn(0f, 0.999f),
                             endFrac = raw.optDoubleOrNull("endFrac")?.toFloat()?.coerceIn(0.001f, 1f),
                             speechAnchor = parseSpeechAnchor(raw),
+                            emphasis = parseStringList(raw, "emphasis"),
                         )
                     )
                 }

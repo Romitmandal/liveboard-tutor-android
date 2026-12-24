@@ -87,7 +87,12 @@ enum class BlockType {
     DEFINITION,
     HIGHLIGHT_NOTE,
     EXAM_POINT,
-    DIAGRAM;
+    DIAGRAM,
+    TABLE,
+    VERSUS,
+    MINDMAP,
+    BRACE,
+    DOODLE;
 
     companion object {
         fun fromRaw(raw: String?): BlockType = when (raw?.trim()?.lowercase()?.replace("-", "_")?.replace(" ", "_")) {
@@ -99,10 +104,22 @@ enum class BlockType {
             "highlightnote", "highlight_note", "highlight", "note", "callout" -> HIGHLIGHT_NOTE
             "exampoint", "exam_point", "examtrap", "exam_trap", "trap", "keypoint", "key_point", "tip" -> EXAM_POINT
             "diagram", "image", "figure", "img" -> DIAGRAM
+            "table", "grid", "matrix" -> TABLE
+            "versus", "vs", "compare", "comparison", "diff" -> VERSUS
+            "mindmap", "mind_map", "tree", "hierarchy", "map" -> MINDMAP
+            "brace", "curly_brace", "curlybrace", "group", "classification" -> BRACE
+            "doodle", "icon", "sketch", "badge" -> DOODLE
             else -> PARAGRAPH
         }
     }
 }
+
+@Immutable
+data class MindMapBranch(
+    val label: String,
+    val colorHex: String? = null,
+    val children: List<String> = emptyList(),
+)
 
 @Immutable
 data class NotebookListItem(
@@ -113,6 +130,7 @@ data class NotebookListItem(
     val startFrac: Float? = null,
     val endFrac: Float? = null,
     val speechAnchor: SpeechAnchor? = null,
+    val emphasis: List<String>? = null,
 )
 
 @Immutable
@@ -131,6 +149,24 @@ data class NotebookBlock(
     val startMs: Long? = null,
     val endMs: Long? = null,
     val speechAnchor: SpeechAnchor? = null,
+    // v1.4.1 inline marker emphasis & rich teacher writing blocks (all optional/backward-compatible)
+    val emphasis: List<String>? = null,
+    val heading: String? = null,
+    val headers: List<String>? = null,
+    val rows: List<List<String>>? = null,
+    val leftTitle: String? = null,
+    val leftItems: List<String>? = null,
+    val rightTitle: String? = null,
+    val rightItems: List<String>? = null,
+    val centerLabel: String? = null,
+    val leftColor: String? = null,
+    val rightColor: String? = null,
+    val root: String? = null,
+    val branches: List<MindMapBranch>? = null,
+    val braceTitle: String? = null,
+    val braceItems: List<String>? = null,
+    val braceColor: String? = null,
+    val icon: String? = null,
 )
 
 @Immutable

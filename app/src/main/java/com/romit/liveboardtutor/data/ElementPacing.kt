@@ -482,6 +482,11 @@ object ElementPacing {
                 BlockType.HEADING, BlockType.SUBHEADING -> 380L
                 BlockType.DIAGRAM -> 480L
                 BlockType.BULLET_LIST -> (block.items.size * 340L).coerceAtLeast(450L)
+                BlockType.TABLE -> ((block.rows?.size ?: 0) * 520L + 420L).coerceAtLeast(600L)
+                BlockType.VERSUS -> (maxOf(block.leftItems?.size ?: 0, block.rightItems?.size ?: 0) * 380L + 500L).coerceAtLeast(650L)
+                BlockType.MINDMAP -> ((block.branches?.size ?: 0) * 480L + 500L).coerceAtLeast(700L)
+                BlockType.BRACE -> ((block.braceItems?.size ?: 0) * 340L + 460L).coerceAtLeast(600L)
+                BlockType.DOODLE -> 460L
                 else -> 420L
             }
             val endMs = maxOf(rawEndMs, startMs + minDuration).coerceAtMost(safeDuration.coerceAtLeast(startMs + 250L))
@@ -551,6 +556,11 @@ object ElementPacing {
         BlockType.HIGHLIGHT_NOTE -> block.text.length.coerceIn(20, 100).toFloat()
         BlockType.EXAM_POINT -> block.text.length.coerceIn(22, 110).toFloat()
         BlockType.DIAGRAM -> 38f
+        BlockType.TABLE -> (36f + (block.rows?.size ?: 0) * 20f).coerceIn(36f, 160f)
+        BlockType.VERSUS -> (44f + maxOf(block.leftItems?.size ?: 0, block.rightItems?.size ?: 0) * 16f).coerceIn(44f, 150f)
+        BlockType.MINDMAP -> (46f + (block.branches?.size ?: 0) * 22f).coerceIn(46f, 170f)
+        BlockType.BRACE -> (34f + (block.braceItems?.size ?: 0) * 14f).coerceIn(34f, 120f)
+        BlockType.DOODLE -> 26f
     }
 
     /**
