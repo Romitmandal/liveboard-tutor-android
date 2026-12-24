@@ -84,6 +84,7 @@ class BridgeService : Service() {
                 controller = app.tutorController,
                 repository = app.lessonRepository,
                 preferences = app.preferences,
+                anchorStore = app.diagramAnchorStore,
                 onEndpointHit = { endpoint ->
                     app.updateBridgeStatus { current ->
                         current.copy(

@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.romit.liveboardtutor.data.BlockTiming
 import com.romit.liveboardtutor.data.BlockType
+import com.romit.liveboardtutor.data.DiagramAnchorStore
 import com.romit.liveboardtutor.data.ElementPacing
 import com.romit.liveboardtutor.data.Lesson
 import com.romit.liveboardtutor.data.LessonParser
@@ -164,6 +165,7 @@ fun NotebookPageView(
     clockProvider: () -> PlaybackClockAnchor,
     diagramsFolderUri: String?,
     repository: LessonRepository,
+    anchorStore: DiagramAnchorStore,
     compactMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -496,6 +498,12 @@ fun NotebookPageView(
                             textMeasurer = textMeasurer,
                             isActiveStep = entry.isActiveStep,
                             isPlaying = isPlaying && !isDwelling,
+                            isDwelling = isDwelling,
+                            step = if (entry.isActiveStep) activeStep else null,
+                            blockTiming = blockTiming,
+                            durationMs = durationMs,
+                            anchorStore = anchorStore,
+                            renderPositionMsProvider = { renderPositionMs.longValue },
                             progressProvider = progressProvider,
                             itemProgressProvider = itemProgressProvider,
                             loadedImage = entry.block.imagePath?.let { loadedImages[it] },
@@ -616,6 +624,12 @@ private fun NotebookBlockRenderer(
     textMeasurer: TextMeasurer,
     isActiveStep: Boolean,
     isPlaying: Boolean,
+    isDwelling: Boolean,
+    step: LessonStep?,
+    blockTiming: BlockTiming?,
+    durationMs: Long,
+    anchorStore: DiagramAnchorStore,
+    renderPositionMsProvider: () -> Long,
     progressProvider: () -> Float,
     itemProgressProvider: (Int) -> Float,
     loadedImage: ImageBitmap?,
@@ -719,11 +733,20 @@ private fun NotebookBlockRenderer(
             progressProvider = progressProvider,
         )
 
-        BlockType.DIAGRAM -> DiagramBlock(
+        BlockType.DIAGRAM -> InteractiveDiagramBlock(
             block = block,
             palette = palette,
             loadedImage = loadedImage,
+            anchorStore = anchorStore,
+            step = step,
+            blockTiming = blockTiming,
+            durationMs = durationMs,
+            isActiveStep = isActiveStep,
+            isPlaying = isPlaying,
+            isDwelling = isDwelling,
+            renderPositionMsProvider = renderPositionMsProvider,
             progressProvider = progressProvider,
+            textMeasurer = textMeasurer,
         )
 
         BlockType.TABLE -> TableBlock(
@@ -1188,94 +1211,6 @@ private fun ExamPointBlock(
                 penDotColor = palette.notebookExamBar,
                 showPenDot = isActiveStep && isPlaying,
                 modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DiagramBlock(
-    block: NotebookBlock,
-    palette: BoardPalette,
-    loadedImage: ImageBitmap?,
-    progressProvider: () -> Float,
-) {
-    val safeRatio = block.aspectRatio.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.55f, 3.0f) ?: 1.45f
-    val cardShape = RoundedCornerShape(10.dp)
-    // Always keep clean Warm Paper card backing so white-background NCERT diagrams stay crisp on Matte Slate
-    val darkCardText = Color(0xFF2D2D2D)
-    val mutedCardText = Color(0xFF6E6D66)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                val t = (progressProvider() * 1.4f).coerceIn(0f, 1f)
-                alpha = t
-                val s = 0.96f + 0.04f * t
-                scaleX = s
-                scaleY = s
-            },
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(safeRatio)
-                .clip(cardShape)
-                .background(palette.imageCardBg)
-                .border(1.dp, palette.imageCardBorder, cardShape)
-                .padding(8.dp),
-        ) {
-            if (loadedImage != null) {
-                Image(
-                    bitmap = loadedImage,
-                    contentDescription = block.caption ?: block.imagePath ?: "NCERT Diagram",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(16.dp),
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Folder,
-                        contentDescription = null,
-                        tint = Color(0xFF2F5D8C).copy(alpha = 0.72f),
-                        modifier = Modifier.size(26.dp),
-                    )
-                    Text(
-                        text = block.imagePath ?: "Diagram",
-                        fontFamily = BoardFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
-                        color = darkCardText,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "Pick ScienceDiagrams folder in Bridge settings or upload via /upload",
-                        fontFamily = UiFontFamily,
-                        fontSize = 11.sp,
-                        color = mutedCardText,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-        if (!block.caption.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(5.dp))
-            Text(
-                text = block.caption,
-                fontFamily = BoardFontFamily,
-                fontSize = 12.5.sp,
-                color = palette.inkSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
     }

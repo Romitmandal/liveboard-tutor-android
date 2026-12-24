@@ -68,6 +68,7 @@ fun BridgeSettingsSheet(
     onApplyPort: (Int) -> Unit,
     onPickDiagramsFolder: () -> Unit,
     onResetDiagramsFolder: () -> Unit,
+    onOpenAnchorEditor: () -> Unit,
     onToggleAutoPlay: (Boolean) -> Unit,
     onNotify: (String) -> Unit,
 ) {
@@ -303,6 +304,12 @@ fun BridgeSettingsSheet(
                             Text("Use Default")
                         }
                     }
+                }
+                Button(
+                    onClick = onOpenAnchorEditor,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Diagram Anchors (Anchor Mode)")
                 }
                 Text(
                     text = "Elements with type \"image\" resolve imagePath from the lesson folder first, then filesDir/diagrams/ or this selected ScienceDiagrams directory.",

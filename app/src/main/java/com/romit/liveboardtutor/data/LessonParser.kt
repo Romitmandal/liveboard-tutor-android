@@ -306,6 +306,8 @@ object LessonParser {
         val icon = obj.optStringOrNull("icon")
             ?: if (type == BlockType.DOODLE) obj.optStringOrNull("name") else null
 
+        val focusEvents = parseDiagramFocusEvents(obj.optJSONArray("focusEvents"))
+
         return NotebookBlock(
             id = id,
             type = type,
@@ -338,7 +340,42 @@ object LessonParser {
             braceItems = braceItems,
             braceColor = braceColor,
             icon = icon,
+            focusEvents = focusEvents,
         )
+    }
+
+    private fun parseDiagramFocusEvents(array: JSONArray?): List<DiagramFocusEvent>? {
+        if (array == null || array.length() == 0) return null
+        val result = ArrayList<DiagramFocusEvent>(array.length())
+        for (i in 0 until array.length()) {
+            val evObj = array.optJSONObject(i) ?: continue
+            val anchor = evObj.optStringOrNull("anchor").orEmpty()
+            val x = evObj.optDoubleOrNull("x")?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+            val y = evObj.optDoubleOrNull("y")?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+            // Skip completely unresolvable cues lacking both anchor name and inline coordinates
+            if (anchor.isBlank() && (x == null || y == null)) continue
+            val w = evObj.optDoubleOrNull("w")?.toFloat()?.takeIf { it.isFinite() && it > 0.005f }?.coerceIn(0.01f, 1f)
+            val h = evObj.optDoubleOrNull("h")?.toFloat()?.takeIf { it.isFinite() && it > 0.005f }?.coerceIn(0.01f, 1f)
+            val zoom = evObj.optDoubleOrNull("zoom")?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(1.0f, 2.6f)
+            result.add(
+                DiagramFocusEvent(
+                    anchor = anchor,
+                    label = evObj.optStringOrNull("label") ?: evObj.optStringOrNull("text"),
+                    colorHex = evObj.optStringOrNull("color") ?: evObj.optStringOrNull("colorHex"),
+                    zoom = zoom,
+                    x = x,
+                    y = y,
+                    w = if (w != null && h != null) w else null,
+                    h = if (w != null && h != null) h else null,
+                    startMs = evObj.optLongOrNull("startMs")?.takeIf { it >= 0L },
+                    endMs = evObj.optLongOrNull("endMs")?.takeIf { it >= 0L },
+                    startFrac = evObj.optDoubleOrNull("startFrac")?.toFloat()?.coerceIn(0f, 0.999f),
+                    endFrac = evObj.optDoubleOrNull("endFrac")?.toFloat()?.coerceIn(0.001f, 1f),
+                    speechAnchor = parseSpeechAnchor(evObj),
+                )
+            )
+        }
+        return result.takeIf { it.isNotEmpty() }
     }
 
     private fun parseStringList(obj: JSONObject, key: String): List<String>? {
@@ -585,7 +622,11 @@ object LessonParser {
         }
     }
 
-    fun snapshotToJson(snapshot: BridgeStateSnapshot, extra: Map<String, Any?> = emptyMap()): JSONObject {
+    fun snapshotToJson(
+        snapshot: BridgeStateSnapshot,
+        extra: Map<String, Any?> = emptyMap(),
+        diagramAnchors: Map<String, List<String>>? = null,
+    ): JSONObject {
         val visibleArr = JSONArray()
         snapshot.visibleElementIds.forEach { visibleArr.put(it) }
         return JSONObject().apply {
@@ -600,6 +641,13 @@ object LessonParser {
             put("stepLabel", snapshot.stepLabel)
             put("progress", (snapshot.progress * 1000f).toInt() / 1000.0)
             put("positionMs", snapshot.positionMs)
+            if (diagramAnchors != null) {
+                val anchorsObj = JSONObject()
+                diagramAnchors.forEach { (diagramName, names) ->
+                    anchorsObj.put(diagramName, JSONArray(names))
+                }
+                put("diagramAnchors", anchorsObj)
+            }
         }
     }
 

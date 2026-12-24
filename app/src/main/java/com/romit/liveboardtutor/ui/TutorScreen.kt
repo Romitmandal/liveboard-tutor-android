@@ -22,11 +22,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.romit.liveboardtutor.data.BridgeStatus
+import com.romit.liveboardtutor.data.DiagramAnchorStore
 import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.data.StoredLessonSummary
 import com.romit.liveboardtutor.data.ThemeMode
 import com.romit.liveboardtutor.data.TutorUiState
 import com.romit.liveboardtutor.player.TutorController
+import com.romit.liveboardtutor.ui.components.AnchorEditorDialog
 import com.romit.liveboardtutor.ui.components.BridgeSettingsSheet
 import com.romit.liveboardtutor.ui.components.LessonsSheet
 import com.romit.liveboardtutor.ui.components.NotebookPageView
@@ -45,6 +47,7 @@ fun TutorScreen(
     themeMode: ThemeMode,
     autoPlayOnDraw: Boolean,
     repository: LessonRepository,
+    anchorStore: DiagramAnchorStore,
     controller: TutorController,
     onCycleTheme: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
@@ -60,6 +63,7 @@ fun TutorScreen(
 
     var showBridgeSheet by remember { mutableStateOf(false) }
     var showLessonsSheet by remember { mutableStateOf(false) }
+    var showAnchorEditor by remember { mutableStateOf(false) }
     var savedLessons by remember { mutableStateOf<List<StoredLessonSummary>>(emptyList()) }
     var localAutoPlay by remember(autoPlayOnDraw) { mutableStateOf(autoPlayOnDraw) }
 
@@ -126,6 +130,7 @@ fun TutorScreen(
                         clockProvider = { controller.clockAnchor },
                         diagramsFolderUri = diagramsFolderUri,
                         repository = repository,
+                        anchorStore = anchorStore,
                         compactMode = compactMode,
                         modifier = Modifier
                             .weight(1f)
@@ -196,6 +201,10 @@ fun TutorScreen(
             },
             onPickDiagramsFolder = onPickDiagramsFolder,
             onResetDiagramsFolder = onResetDiagramsFolder,
+            onOpenAnchorEditor = {
+                showBridgeSheet = false
+                showAnchorEditor = true
+            },
             onToggleAutoPlay = { enabled ->
                 localAutoPlay = enabled
                 onSetAutoPlayOnDraw(enabled)
@@ -203,6 +212,19 @@ fun TutorScreen(
             onNotify = { msg ->
                 coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
             },
+        )
+    }
+
+    if (showAnchorEditor) {
+        AnchorEditorDialog(
+            diagramsFolderUri = diagramsFolderUri,
+            repository = repository,
+            anchorStore = anchorStore,
+            onPickDiagramsFolder = onPickDiagramsFolder,
+            onNotify = { msg ->
+                coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+            onDismiss = { showAnchorEditor = false },
         )
     }
 

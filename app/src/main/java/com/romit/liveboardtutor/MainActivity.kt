@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
                     themeMode = themeMode,
                     autoPlayOnDraw = app.preferences.autoPlayOnDraw,
                     repository = app.lessonRepository,
+                    anchorStore = app.diagramAnchorStore,
                     controller = app.tutorController,
                     onCycleTheme = { app.cycleThemeMode() },
                     onSelectTheme = { mode -> app.setThemeMode(mode) },

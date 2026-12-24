@@ -318,7 +318,7 @@ object ElementPacing {
         return safeStepDurationMs.coerceAtLeast(startMs + 600L)
     }
 
-    private fun findWordMatch(words: List<TimedWord>, query: String, searchFrom: Int): WordSpanMatch? {
+    fun findWordMatch(words: List<TimedWord>, query: String, searchFrom: Int = 0): WordSpanMatch? {
         val tokens = query.trim()
             .split(WHITESPACE_REGEX)
             .map { normalizeWordToken(it) }

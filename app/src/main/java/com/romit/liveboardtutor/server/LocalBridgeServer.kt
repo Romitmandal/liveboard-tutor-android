@@ -1,6 +1,7 @@
 package com.romit.liveboardtutor.server
 
 import com.romit.liveboardtutor.data.BridgePreferences
+import com.romit.liveboardtutor.data.DiagramAnchorStore
 import com.romit.liveboardtutor.data.LessonParser
 import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.player.TutorController
@@ -14,6 +15,7 @@ class LocalBridgeServer(
     private val controller: TutorController,
     private val repository: LessonRepository,
     private val preferences: BridgePreferences,
+    private val anchorStore: DiagramAnchorStore,
     private val onEndpointHit: (String) -> Unit,
 ) : NanoHTTPD(LOCAL_HOST, port) {
 
@@ -37,7 +39,13 @@ class LocalBridgeServer(
                 method == Method.GET && uri == "/state" -> {
                     onEndpointHit("GET /state")
                     val snapshot = controller.snapshotState()
-                    jsonResponse(Response.Status.OK, LessonParser.snapshotToJson(snapshot))
+                    jsonResponse(
+                        Response.Status.OK,
+                        LessonParser.snapshotToJson(
+                            snapshot,
+                            diagramAnchors = anchorStore.listAllAnchorNames(),
+                        )
+                    )
                 }
 
                 method == Method.POST && uri == "/pause" -> {

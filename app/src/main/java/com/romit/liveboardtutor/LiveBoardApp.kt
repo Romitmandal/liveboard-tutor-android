@@ -3,6 +3,7 @@ package com.romit.liveboardtutor
 import android.app.Application
 import com.romit.liveboardtutor.data.BridgePreferences
 import com.romit.liveboardtutor.data.BridgeStatus
+import com.romit.liveboardtutor.data.DiagramAnchorStore
 import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.data.ThemeMode
 import com.romit.liveboardtutor.player.TutorController
@@ -16,6 +17,9 @@ class LiveBoardApp : Application() {
         private set
 
     lateinit var lessonRepository: LessonRepository
+        private set
+
+    lateinit var diagramAnchorStore: DiagramAnchorStore
         private set
 
     lateinit var tutorController: TutorController
@@ -40,6 +44,7 @@ class LiveBoardApp : Application() {
         super.onCreate()
         preferences = BridgePreferences(this)
         lessonRepository = LessonRepository(this)
+        diagramAnchorStore = DiagramAnchorStore(this)
         tutorController = TutorController(this, lessonRepository, preferences)
         _themeMode.value = preferences.themeMode
         _bridgeEnabled.value = preferences.bridgeEnabled

@@ -304,6 +304,55 @@ class LessonRepository(private val context: Context) {
         return null
     }
 
+    /**
+     * Lists discovered diagram filenames from both the selected SAF `ScienceDiagrams` folder
+     * and the default `filesDir/diagrams/` directory (deduplicated, sorted).
+     */
+    fun listAvailableDiagrams(diagramsTreeUri: String?): List<String> {
+        val seenLower = LinkedHashSet<String>()
+        val result = ArrayList<String>()
+
+        diagramsRoot.listFiles { f ->
+            f.isFile && IMAGE_EXTENSIONS.any { ext -> f.name.endsWith(ext, ignoreCase = true) }
+        }?.forEach { file ->
+            if (seenLower.add(file.name.lowercase())) {
+                result.add(file.name)
+            }
+        }
+
+        if (!diagramsTreeUri.isNullOrBlank()) {
+            runCatching {
+                val treeUri = Uri.parse(diagramsTreeUri)
+                val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                context.contentResolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(nameCol)?.takeIf { it.isNotBlank() } ?: continue
+                        val mime = cursor.getString(mimeCol).orEmpty()
+                        val isImg = mime.startsWith("image/") ||
+                            IMAGE_EXTENSIONS.any { ext -> name.endsWith(ext, ignoreCase = true) }
+                        if (isImg && seenLower.add(name.lowercase())) {
+                            result.add(name)
+                        }
+                    }
+                }
+            }
+        }
+
+        return result.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+
     fun countDiagramsInFolder(diagramsTreeUri: String?): Int {
         if (diagramsTreeUri.isNullOrBlank()) {
             return diagramsRoot.listFiles { f ->

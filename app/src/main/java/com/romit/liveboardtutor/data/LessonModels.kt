@@ -121,6 +121,28 @@ data class MindMapBranch(
     val children: List<String> = emptyList(),
 )
 
+/**
+ * Timed interactive focus cue for a `diagram` block.
+ * References a named anchor in [DiagramAnchorStore] (preferred) or optional inline `(x, y, w, h)`
+ * in normalized `0..1` center-based image coordinates.
+ */
+@Immutable
+data class DiagramFocusEvent(
+    val anchor: String,
+    val label: String? = null,
+    val colorHex: String? = null,
+    val zoom: Float? = null,
+    val x: Float? = null,
+    val y: Float? = null,
+    val w: Float? = null,
+    val h: Float? = null,
+    val startMs: Long? = null,
+    val endMs: Long? = null,
+    val startFrac: Float? = null,
+    val endFrac: Float? = null,
+    val speechAnchor: SpeechAnchor? = null,
+)
+
 @Immutable
 data class NotebookListItem(
     val id: String,
@@ -167,6 +189,8 @@ data class NotebookBlock(
     val braceItems: List<String>? = null,
     val braceColor: String? = null,
     val icon: String? = null,
+    // v1.4.2 interactive teaching diagram focus events (optional/backward-compatible)
+    val focusEvents: List<DiagramFocusEvent>? = null,
 )
 
 @Immutable
