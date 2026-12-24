@@ -4,41 +4,56 @@ Lightweight native Android AI Whiteboard Tutor (**Kotlin + Jetpack Compose + Mat
 
 - **Package:** `com.romit.liveboardtutor`
 - **SDK:** Min 26 · Target 35 · Compile 35
-- **Bridge:** Embedded NanoHTTPD server bound strictly to `127.0.0.1:8085` (configurable port in-app) running inside a `specialUse` Foreground Service.
-- **Low RAM footprint:** Zero WebView, zero heavy ML/3D libraries, R8 shrinking enabled for release builds, minimal custom vector icons.
+- **Local Bridge:** Embedded NanoHTTPD server bound strictly to `127.0.0.1:8085` (configurable port) running inside a `specialUse` Foreground Service with a persisted **ON/OFF toggle** in both the Top Bar (`Bridge ON :8085` / `Bridge OFF`) and Settings sheet.
+- **Permissions:** `INTERNET`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS`, `WAKE_LOCK`.
 
 ## Local HTTP Endpoints
 
 | Method | Path | Behavior |
 |---|---|---|
 | `GET` | `/ping` | Returns `{"status":"ok","app":"LiveBoard Tutor","port":8085}` |
-| `GET` | `/state` | Returns `{"lessonId":"...","title":"...","currentStepIndex":0,"totalSteps":0,"isPlaying":false,"visibleElementIds":[...]}` (plus `stepId`, `stepLabel`, `progress`) |
-| `POST` | `/pause` | Immediately pauses audio playback and canvas stroke animation; returns updated `/state` |
-| `POST` | `/draw` | Saves payload to `filesDir/lessons/<lessonId>/lesson.json` (preserving sibling audio/image files), loads on screen, and plays from step `0` (or `startStepIndex` if provided) |
-| `POST` | `/resume` | *(Optional helper)* Resumes paused playback and returns updated `/state` |
-| `POST` | `/upload?lessonId=<id>&filename=<name>` | *(Optional helper)* Uploads raw audio/image bytes directly into `filesDir/lessons/<id>/<name>` |
+| `GET` | `/state` | Returns `{"lessonId":"...","title":"...","currentStepIndex":0,"totalSteps":0,"isPlaying":false,"visibleElementIds":[...]}` |
+| `POST` | `/pause` | Pauses audio playback and canvas animation at the exact millisecond; returns updated `/state` |
+| `POST` | `/draw` | Saves `lesson.json` under `filesDir/lessons/<lessonId>/` (preserving sibling audio/image files), loads it, and plays from step `0` (or `startStepIndex`) |
+| `POST` | `/resume` | *(Helper)* Resumes playback and returns updated `/state` |
+| `POST` | `/upload` | *(Helper)* Raw asset upload via `?lessonId=<id>&filename=<name>` or `?target=diagrams&filename=<name>` |
 
-## Quick Test from Termux
+## Quick Termux Test
 
 ```bash
 curl http://127.0.0.1:8085/ping
-curl http://127.0.0.1:8085/state
-curl -X POST http://127.0.0.1:8085/pause
+
+curl -X POST http://127.0.0.1:8085/draw \
+  -H "Content-Type: application/json" \
+  -d '{
+    "lessonId": "photosynthesis_demo",
+    "title": "Photosynthesis Demo",
+    "steps": [{
+      "id": "step_1",
+      "label": "Word Meaning",
+      "narration": "Photo matlab light, aur Synthesis matlab banana.",
+      "elements": [
+        {"id":"el_1","type":"box","x":0.08,"y":0.2,"w":0.36,"h":0.22,"text":"Photo = Light","color":"#4F46E5","startFrac":0.0,"endFrac":0.45},
+        {"id":"el_2","type":"arrow","x1":0.44,"y1":0.31,"x2":0.56,"y2":0.31,"color":"#10B981","startFrac":0.45,"endFrac":0.6},
+        {"id":"el_3","type":"box","x":0.56,"y":0.2,"w":0.36,"h":0.22,"text":"Synthesis = Banana","color":"#059669","startFrac":0.6,"endFrac":1.0}
+      ]
+    }]
+  }'
 ```
 
-## Whiteboard Primitives (`elements[].type`)
+## Whiteboard Primitives (Normalized `0.0..1.0`)
 
-- `box` (rounded outline via `PathMeasure`, tinted fill, auto-fitted wrapped text)
-- `arrow` (progressive shaft + arrowhead wings + optional label)
-- `line` (solid or `dashed`)
-- `circle` / `ellipse` (progressive oval arc + optional centered text)
-- `text` (progressive clip reveal, optional `bold`, `fontSize`, wrap `w`)
-- `highlight` / `underline` (marker sweep)
-- `path` / `freehand` (normalized `points` array)
-- `image` (`imageFile` / `src` / `path`, downsampled + LRU cached)
+- `box` — rounded rectangle with centered auto-wrapped text
+- `circle` / `ellipse` — oval/circle with centered text
+- `arrow` — animated line with arrowhead (`x1,y1` → `x2,y2`)
+- `text` — heading/block at `x,y`
+- `image` — loads `imagePath` from lesson folder, `filesDir/diagrams/`, or user-selected `ScienceDiagrams` folder with aspect ratio preserved inside `x,y,w,h`
+- *(Also supported: `line`, `highlight`, `underline`, `path`)*
 
-If `audioFile` is missing or not yet uploaded, playback gracefully falls back to a word-count timed virtual clock so stroke animations stay smooth and testable.
+Previous steps stay rendered softly dimmed behind the active step unless a step sets `"clearPrevious": true`.
 
-## CI / Signing
+## Audio Sync & Responsive Split-Screen
 
-All builds run in GitHub Actions (`.github/workflows/android-build.yml`) with a consistent PKCS12 release keystore stored in GitHub Actions Secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) so future updates install in-place without signature conflicts.
+- `MediaPlayer.currentPosition / duration` drives canvas animation as master clock (with a smooth narration-length timer fallback, minimum 6 seconds, when no `.mp3` exists).
+- Controls: Play/Pause, Replay Step (resets audio & canvas to 0%), Previous/Next Step, horizontal scrollable step chips, collapsible narration captions, speed toggle, pinch-zoom/drag-pan + **Reset View** button.
+- `BoxWithConstraints` compacts top bar, padding, captions, and transport controls in Android Split-Screen and floating windows.

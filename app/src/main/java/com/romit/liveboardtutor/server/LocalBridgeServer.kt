@@ -125,8 +125,12 @@ class LocalBridgeServer(
 
     private fun handleUpload(session: IHTTPSession): Response {
         val params = session.parameters
+        val target = params["target"]?.firstOrNull()?.lowercase()
+        val toDiagrams = target == "diagrams"
         val lessonId = params["lessonId"]?.firstOrNull()?.takeIf { it.isNotBlank() }
-            ?: throw IllegalArgumentException("Missing query param: lessonId")
+        if (!toDiagrams && lessonId == null) {
+            throw IllegalArgumentException("Missing query param: lessonId (or use target=diagrams)")
+        }
         val filename = params["filename"]?.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("Missing query param: filename")
         val rawBytes = readBodyBytes(session, MAX_ASSET_BYTES)
@@ -138,12 +142,14 @@ class LocalBridgeServer(
             rawFileName = filename,
             input = ByteArrayInputStream(rawBytes),
             maxBytes = MAX_ASSET_BYTES.toLong(),
+            toDiagramsDir = toDiagrams,
         )
         return jsonResponse(
             Response.Status.OK,
             JSONObject()
                 .put("status", "ok")
-                .put("lessonId", LessonParser.sanitizeLessonId(lessonId))
+                .put("target", if (toDiagrams) "diagrams" else "lesson")
+                .put("lessonId", lessonId?.let { LessonParser.sanitizeLessonId(it) } ?: "")
                 .put("filename", saved.name)
                 .put("bytes", rawBytes.size)
                 .put("savedPath", saved.absolutePath)

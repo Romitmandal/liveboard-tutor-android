@@ -27,7 +27,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,21 +44,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.romit.liveboardtutor.data.BridgePreferences
 import com.romit.liveboardtutor.data.BridgeStatus
+import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.data.ServerRunState
 import com.romit.liveboardtutor.ui.AppIcons
 import com.romit.liveboardtutor.ui.theme.AmberWarn
 import com.romit.liveboardtutor.ui.theme.EmeraldAccent
 import com.romit.liveboardtutor.ui.theme.RoseError
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BridgeSettingsSheet(
     bridgeStatus: BridgeStatus,
+    bridgeEnabled: Boolean,
+    diagramsFolderUri: String?,
+    diagramsFolderLabel: String,
     autoPlayOnDraw: Boolean,
+    repository: LessonRepository,
     onDismiss: () -> Unit,
+    onToggleBridge: (Boolean) -> Unit,
     onApplyPort: (Int) -> Unit,
-    onStartBridge: (Int) -> Unit,
-    onStopBridge: () -> Unit,
+    onPickDiagramsFolder: () -> Unit,
+    onResetDiagramsFolder: () -> Unit,
     onToggleAutoPlay: (Boolean) -> Unit,
     onNotify: (String) -> Unit,
 ) {
@@ -66,6 +76,13 @@ fun BridgeSettingsSheet(
 
     var portInput by remember(bridgeStatus.port) { mutableStateOf(bridgeStatus.port.toString()) }
     var portError by remember { mutableStateOf<String?>(null) }
+    var diagramCount by remember(diagramsFolderUri) { mutableIntStateOf(0) }
+
+    LaunchedEffect(diagramsFolderUri) {
+        diagramCount = withContext(Dispatchers.IO) {
+            repository.countDiagramsInFolder(diagramsFolderUri)
+        }
+    }
 
     val statusColor = when (bridgeStatus.state) {
         ServerRunState.RUNNING -> EmeraldAccent
@@ -74,7 +91,7 @@ fun BridgeSettingsSheet(
         ServerRunState.STOPPED -> colorScheme.outline
     }
 
-    val curlSnippet = "curl http://127.0.0.1:${bridgeStatus.port}/ping"
+    val curlPing = "curl http://127.0.0.1:${bridgeStatus.port}/ping"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -89,43 +106,45 @@ fun BridgeSettingsSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
         ) {
+            // Prominent Local Bridge ON/OFF toggle row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(statusColor.copy(alpha = 0.10f))
+                    .border(1.dp, statusColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                Column {
-                    Text(
-                        text = "Local HTTP Bridge",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "127.0.0.1:${bridgeStatus.port} · localhost only",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
-                    )
-                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(statusColor.copy(alpha = 0.14f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
                             .background(statusColor)
                     )
-                    Text(
-                        text = bridgeStatus.state.name,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurface,
-                    )
+                    Column {
+                        Text(
+                            text = "Local Bridge",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${bridgeStatus.pillText} · 127.0.0.1:${bridgeStatus.port}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
+                Switch(
+                    checked = bridgeEnabled,
+                    onCheckedChange = onToggleBridge,
+                )
             }
 
             if (!bridgeStatus.errorMessage.isNullOrBlank()) {
@@ -141,7 +160,7 @@ fun BridgeSettingsSheet(
                 )
             }
 
-            // Port configuration row
+            // Port configuration
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -175,26 +194,6 @@ fun BridgeSettingsSheet(
                 }
             }
 
-            // Start / Stop bridge controls
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                OutlinedButton(
-                    onClick = { onStartBridge(bridgeStatus.port) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (bridgeStatus.state == ServerRunState.RUNNING) "Restart" else "Start Bridge")
-                }
-                OutlinedButton(
-                    onClick = onStopBridge,
-                    enabled = bridgeStatus.state != ServerRunState.STOPPED,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Stop")
-                }
-            }
-
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -213,6 +212,66 @@ fun BridgeSettingsSheet(
                     )
                 }
                 Switch(checked = autoPlayOnDraw, onCheckedChange = onToggleAutoPlay)
+            }
+
+            HorizontalDivider(color = colorScheme.outlineVariant)
+
+            // ScienceDiagrams folder picker
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Folder,
+                        contentDescription = "Diagrams Folder",
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Diagrams Folder",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "$diagramsFolderLabel · $diagramCount image(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedButton(
+                        onClick = onPickDiagramsFolder,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Choose Folder")
+                    }
+                    if (!diagramsFolderUri.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = onResetDiagramsFolder,
+                        ) {
+                            Text("Use Default")
+                        }
+                    }
+                }
+                Text(
+                    text = "Elements with type \"image\" resolve imagePath from the lesson folder first, then filesDir/diagrams/ or this selected ScienceDiagrams directory.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
             }
 
             HorizontalDivider(color = colorScheme.outlineVariant)
@@ -249,10 +308,9 @@ fun BridgeSettingsSheet(
                 EndpointRow("POST /pause", "Pause audio + stroke animation")
                 EndpointRow("POST /draw", "Save lesson.json & play")
                 EndpointRow("POST /resume", "Resume playback (helper)")
-                EndpointRow("POST /upload", "?lessonId=&filename= (helper)")
+                EndpointRow("POST /upload", "?lessonId= or target=diagrams")
             }
 
-            // Copyable curl test snippet
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -263,7 +321,7 @@ fun BridgeSettingsSheet(
                     .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             ) {
                 Text(
-                    text = curlSnippet,
+                    text = curlPing,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.5.sp,
                     color = colorScheme.onSurface,
@@ -271,7 +329,7 @@ fun BridgeSettingsSheet(
                 )
                 IconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(curlSnippet))
+                        clipboard.setText(AnnotatedString(curlPing))
                         onNotify("Copied curl command")
                     },
                     modifier = Modifier.size(34.dp),

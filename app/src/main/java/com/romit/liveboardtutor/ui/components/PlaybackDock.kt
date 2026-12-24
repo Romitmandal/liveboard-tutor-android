@@ -1,10 +1,11 @@
 package com.romit.liveboardtutor.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
@@ -26,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +45,7 @@ import com.romit.liveboardtutor.ui.AppIcons
 @Composable
 fun PlaybackDock(
     uiState: TutorUiState,
+    compactMode: Boolean,
     onTogglePlayPause: () -> Unit,
     onPrevStep: () -> Unit,
     onNextStep: () -> Unit,
@@ -51,8 +56,16 @@ fun PlaybackDock(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val step = uiState.currentStep
-    var captionExpanded by remember { mutableStateOf(false) }
+    val steps = uiState.lesson?.steps.orEmpty()
+    val currentStep = uiState.currentStep
+    var captionExpanded by remember(compactMode) { mutableStateOf(!compactMode) }
+    val chipListState = rememberLazyListState()
+
+    LaunchedEffect(uiState.currentStepIndex, steps.size) {
+        if (uiState.currentStepIndex in steps.indices) {
+            chipListState.animateScrollToItem(uiState.currentStepIndex)
+        }
+    }
 
     val elapsedMs = (uiState.stepProgress * uiState.durationMs).toLong()
     val speedLabel = when {
@@ -71,58 +84,104 @@ fun PlaybackDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 10.dp, vertical = if (compactMode) 4.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode) 2.dp else 4.dp),
         ) {
-            // Narration & Step badge row
-            if (step != null) {
+            // Horizontal scrollable step chips (e.g. 1. Word Meaning, 2. Role, ...)
+            if (steps.isNotEmpty()) {
+                LazyRow(
+                    state = chipListState,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    itemsIndexed(steps, key = { idx, s -> "${s.id}_$idx" }) { idx, step ->
+                        val isActive = idx == uiState.currentStepIndex
+                        val isDone = idx < uiState.currentStepIndex
+                        val bgColor = when {
+                            isActive -> colorScheme.primary
+                            isDone -> colorScheme.secondaryContainer
+                            else -> colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        }
+                        val textColor = when {
+                            isActive -> colorScheme.onPrimary
+                            isDone -> colorScheme.onSecondaryContainer
+                            else -> colorScheme.onSurfaceVariant
+                        }
+                        val borderColor = if (isActive) colorScheme.primary else colorScheme.outlineVariant
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(bgColor)
+                                .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+                                .clickable { onSelectStep(idx) }
+                                .padding(
+                                    horizontal = if (compactMode) 8.dp else 10.dp,
+                                    vertical = if (compactMode) 3.dp else 4.dp,
+                                ),
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${step.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Collapsible caption strip showing narration
+            if (currentStep != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colorScheme.surfaceVariant.copy(alpha = 0.42f))
                         .clickable { captionExpanded = !captionExpanded }
-                        .padding(vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = if (compactMode) 3.dp else 5.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(colorScheme.primaryContainer)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = "${uiState.currentStepIndex + 1}/${uiState.totalSteps} · ${step.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                        )
-                    }
                     Text(
-                        text = step.narration.ifBlank { uiState.audioNote ?: "No narration text" },
+                        text = if (captionExpanded) {
+                            currentStep.narration.ifBlank { uiState.audioNote ?: "No narration text" }
+                        } else {
+                            currentStep.narration.ifBlank { "Tap to show narration" }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurface,
-                        maxLines = if (captionExpanded) 6 else 2,
+                        maxLines = if (captionExpanded) 5 else 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Icon(
+                        imageVector = if (captionExpanded) AppIcons.ChevronDown else AppIcons.ChevronUp,
+                        contentDescription = if (captionExpanded) "Collapse captions" else "Expand captions",
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
 
-                if (!uiState.audioNote.isNullOrBlank()) {
+                AnimatedVisibility(visible = captionExpanded && !uiState.audioNote.isNullOrBlank()) {
                     Text(
-                        text = uiState.audioNote,
+                        text = uiState.audioNote.orEmpty(),
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
             }
 
-            // Compact scrubber + time
+            // Scrubber + slim transport row (combined tighter in compact split-screen)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -141,7 +200,7 @@ fun PlaybackDock(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(24.dp),
+                        .height(if (compactMode) 18.dp else 22.dp),
                 )
                 Text(
                     text = formatTime(uiState.durationMs),
@@ -150,69 +209,38 @@ fun PlaybackDock(
                 )
             }
 
-            // Slim transport controls row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                // Step indicator dots (tappable)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 2.dp),
+                IconButton(
+                    onClick = onReplayStep,
+                    enabled = uiState.totalSteps > 0,
+                    modifier = Modifier.size(if (compactMode) 30.dp else 34.dp),
                 ) {
-                    val maxDots = uiState.totalSteps.coerceAtMost(8)
-                    for (idx in 0 until maxDots) {
-                        val active = idx == uiState.currentStepIndex
-                        Box(
-                            modifier = Modifier
-                                .size(width = if (active) 16.dp else 7.dp, height = 7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (active) colorScheme.primary
-                                    else if (idx < uiState.currentStepIndex) colorScheme.secondary
-                                    else colorScheme.outlineVariant
-                                )
-                                .clickable { onSelectStep(idx) }
-                        )
-                    }
-                    if (uiState.totalSteps > 8) {
-                        Text(
-                            text = "+${uiState.totalSteps - 8}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Icon(
+                        imageVector = AppIcons.Replay,
+                        contentDescription = "Replay current step",
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(if (compactMode) 17.dp else 19.dp),
+                    )
                 }
 
-                // Core Playback Controls
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 8.dp),
                 ) {
-                    IconButton(
-                        onClick = onReplayStep,
-                        enabled = uiState.totalSteps > 0,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Replay,
-                            contentDescription = "Replay step",
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
                     IconButton(
                         onClick = onPrevStep,
                         enabled = uiState.totalSteps > 0,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(if (compactMode) 32.dp else 36.dp),
                     ) {
                         Icon(
                             imageVector = AppIcons.SkipPrev,
                             contentDescription = "Previous step",
                             tint = colorScheme.onSurface,
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(if (compactMode) 19.dp else 21.dp),
                         )
                     }
                     FilledIconButton(
@@ -222,38 +250,37 @@ fun PlaybackDock(
                             containerColor = colorScheme.primary,
                             contentColor = colorScheme.onPrimary,
                         ),
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(if (compactMode) 34.dp else 40.dp),
                     ) {
                         Icon(
                             imageVector = if (uiState.isPlaying) AppIcons.Pause else AppIcons.Play,
                             contentDescription = if (uiState.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(if (compactMode) 19.dp else 22.dp),
                         )
                     }
                     IconButton(
                         onClick = onNextStep,
                         enabled = uiState.totalSteps > 0,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(if (compactMode) 32.dp else 36.dp),
                     ) {
                         Icon(
                             imageVector = AppIcons.SkipNext,
                             contentDescription = "Next step",
                             tint = colorScheme.onSurface,
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(if (compactMode) 19.dp else 21.dp),
                         )
                     }
                 }
 
-                // Speed toggle chip
                 TextButton(
                     onClick = onCycleSpeed,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 1.dp),
                     colors = ButtonDefaults.textButtonColors(
                         containerColor = colorScheme.surfaceVariant,
                         contentColor = colorScheme.onSurface,
                     ),
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.height(28.dp),
+                    modifier = Modifier.height(if (compactMode) 26.dp else 28.dp),
                 ) {
                     Text(
                         text = speedLabel,

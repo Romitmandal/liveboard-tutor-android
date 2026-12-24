@@ -1,12 +1,18 @@
 package com.romit.liveboardtutor.data
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 
-class LessonRepository(context: Context) {
+class LessonRepository(private val context: Context) {
     private val lessonsRoot: File = File(context.filesDir, "lessons").apply { mkdirs() }
+    val diagramsRoot: File = File(context.filesDir, "diagrams").apply { mkdirs() }
 
     fun ensureDemoLessonExists(): Lesson {
         val demoDir = lessonDir(DemoLessons.PHOTOSYNTHESIS_ID)
@@ -55,12 +61,23 @@ class LessonRepository(context: Context) {
     }
 
     /**
-     * Safely writes an uploaded audio/image asset into filesDir/lessons/<lessonId>/<safeName>.
+     * Safely writes an uploaded audio/image asset into filesDir/lessons/<lessonId>/<safeName>
+     * or filesDir/diagrams/<safeName> when target="diagrams".
      */
-    fun saveAsset(lessonId: String, rawFileName: String, input: InputStream, maxBytes: Long): File {
+    fun saveAsset(
+        lessonId: String?,
+        rawFileName: String,
+        input: InputStream,
+        maxBytes: Long,
+        toDiagramsDir: Boolean = false,
+    ): File {
         val safeName = LessonParser.sanitizeFileName(rawFileName)
             ?: throw IllegalArgumentException("Invalid asset filename")
-        val dir = lessonDir(lessonId)
+        val dir = if (toDiagramsDir || lessonId.isNullOrBlank()) {
+            diagramsRoot.apply { mkdirs() }
+        } else {
+            lessonDir(lessonId)
+        }
         val target = File(dir, safeName)
         val tmp = File(dir, "$safeName.tmp")
         var total = 0L
@@ -126,27 +143,176 @@ class LessonRepository(context: Context) {
     }
 
     /**
-     * Resolves either a lesson-relative path (safely jailed inside filesDir/lessons/<lessonId>/)
-     * or an explicit absolute/file:// path if readable.
+     * Resolves a media file inside filesDir/lessons/<lessonId>/, absolute/file:// path,
+     * or the default filesDir/diagrams/ directory.
      */
     fun resolveMediaFile(lessonId: String, rawRef: String?): File? {
         if (rawRef.isNullOrBlank()) return null
         val cleaned = rawRef.trim().removePrefix("file://")
         if (cleaned.startsWith('/')) {
-            val absFile = File(cleaned)
-            return absFile.takeIf { it.isFile && it.canRead() }
+            return File(cleaned).takeIf { it.isFile && it.canRead() }
         }
-        val baseDir = lessonDir(lessonId).canonicalFile
-        val candidate = File(baseDir, cleaned).canonicalFile
+        resolveInsideDir(lessonDir(lessonId), cleaned)?.let { return it }
+        resolveInsideDir(diagramsRoot, cleaned)?.let { return it }
+        return null
+    }
+
+    /**
+     * Resolves and decodes a downsampled ImageBitmap from:
+     * 1) filesDir/lessons/<lessonId>/<imagePath>
+     * 2) absolute/file:// path
+     * 3) content:// URI
+     * 4) default filesDir/diagrams/<imagePath>
+     * 5) user-selected SAF ScienceDiagrams tree URI
+     */
+    fun loadImageBitmap(
+        lessonId: String,
+        rawRef: String?,
+        diagramsTreeUri: String?,
+        maxDim: Int = 1024,
+    ): ImageBitmap? {
+        if (rawRef.isNullOrBlank()) return null
+        val ref = rawRef.trim()
+
+        // 1, 2, 4: Local filesystem (lesson dir -> absolute -> filesDir/diagrams/)
+        resolveMediaFile(lessonId, ref)?.let { file ->
+            decodeBitmapFromFile(file.absolutePath, maxDim)?.let { return it }
+        }
+
+        // 3: Explicit content:// URI
+        if (ref.startsWith("content://")) {
+            return decodeBitmapFromUri(Uri.parse(ref), maxDim)
+        }
+
+        // 5: User-selected SAF ScienceDiagrams folder
+        if (!diagramsTreeUri.isNullOrBlank()) {
+            val childUri = findChildDocumentUri(Uri.parse(diagramsTreeUri), ref)
+            if (childUri != null) {
+                return decodeBitmapFromUri(childUri, maxDim)
+            }
+        }
+        return null
+    }
+
+    fun countDiagramsInFolder(diagramsTreeUri: String?): Int {
+        if (diagramsTreeUri.isNullOrBlank()) {
+            return diagramsRoot.listFiles { f ->
+                f.isFile && IMAGE_EXTENSIONS.any { ext -> f.name.endsWith(ext, ignoreCase = true) }
+            }?.size ?: 0
+        }
+        return runCatching {
+            val treeUri = Uri.parse(diagramsTreeUri)
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            var count = 0
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameCol).orEmpty()
+                    val mime = cursor.getString(mimeCol).orEmpty()
+                    if (mime.startsWith("image/") || IMAGE_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }) {
+                        count++
+                    }
+                }
+            }
+            count
+        }.getOrDefault(0)
+    }
+
+    private fun resolveInsideDir(dir: File, relative: String): File? {
+        val baseDir = dir.canonicalFile
+        val candidate = runCatching { File(baseDir, relative).canonicalFile }.getOrNull() ?: return null
         val basePrefix = baseDir.path + File.separator
-        if (!candidate.path.startsWith(basePrefix)) {
-            return null
-        }
+        if (!candidate.path.startsWith(basePrefix)) return null
         return candidate.takeIf { it.isFile && it.canRead() }
+    }
+
+    private fun findChildDocumentUri(treeUri: Uri, targetRelativePath: String): Uri? {
+        val segments = targetRelativePath.trim('/').split('/').filter { it.isNotBlank() && it != "." && it != ".." }
+        if (segments.isEmpty()) return null
+        return runCatching {
+            var currentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            for ((index, seg) in segments.withIndex()) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDocId)
+                var matchedId: String? = null
+                var matchedMime: String? = null
+                context.contentResolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (cursor.moveToNext()) {
+                        val displayName = cursor.getString(nameCol) ?: continue
+                        if (displayName.equals(seg, ignoreCase = true)) {
+                            matchedId = cursor.getString(idCol)
+                            matchedMime = cursor.getString(mimeCol)
+                            break
+                        }
+                    }
+                }
+                val foundId = matchedId ?: return@runCatching null
+                if (index < segments.lastIndex && matchedMime != DocumentsContract.Document.MIME_TYPE_DIR) {
+                    return@runCatching null
+                }
+                currentDocId = foundId
+            }
+            DocumentsContract.buildDocumentUriUsingTree(treeUri, currentDocId)
+        }.getOrNull()
+    }
+
+    private fun decodeBitmapFromFile(path: String, maxDim: Int): ImageBitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }
+        BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+    }.getOrNull()
+
+    private fun decodeBitmapFromUri(uri: Uri, maxDim: Int): ImageBitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+        }
+    }.getOrNull()
+
+    private fun computeSampleSize(width: Int, height: Int, maxDim: Int): Int {
+        var sample = 1
+        while (width / sample > maxDim || height / sample > maxDim) {
+            sample *= 2
+        }
+        return sample
     }
 
     companion object {
         const val LESSON_FILE_NAME = "lesson.json"
         private val AUDIO_EXTENSIONS = listOf(".mp3", ".wav", ".m4a", ".ogg", ".aac")
+        private val IMAGE_EXTENSIONS = listOf(".png", ".jpg", ".jpeg", ".webp")
     }
 }

@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import com.romit.liveboardtutor.data.BridgePreferences
 import com.romit.liveboardtutor.data.BridgeStateSnapshot
@@ -14,6 +15,7 @@ import com.romit.liveboardtutor.data.Lesson
 import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.data.LessonStep
 import com.romit.liveboardtutor.data.TutorUiState
+import com.romit.liveboardtutor.data.collectPreviousStepElements
 import com.romit.liveboardtutor.data.isElementVisibleAt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -262,7 +264,7 @@ class TutorController(
             audioNote = "Timed mode · awaiting ${step.audioFile}"
         }
 
-        val initialVisible = computeVisibleElementIds(step, 0f, autoPlay)
+        val initialVisible = computeVisibleElementIds(lesson, stepIndex, step, 0f, autoPlay)
         _uiState.value = state.copy(
             lesson = lesson,
             currentStepIndex = stepIndex,
@@ -300,8 +302,13 @@ class TutorController(
         }
         abandonAudioFocus()
         val state = _uiState.value
+        val lesson = state.lesson
         val step = state.currentStep
-        val visible = step?.let { computeVisibleElementIds(it, state.stepProgress, isPlaying = false) } ?: emptyList()
+        val visible = if (lesson != null && step != null) {
+            computeVisibleElementIds(lesson, state.currentStepIndex, step, state.stepProgress, isPlaying = false)
+        } else {
+            emptyList()
+        }
         _uiState.value = state.copy(
             isPlaying = false,
             visibleElementIds = visible,
@@ -326,7 +333,7 @@ class TutorController(
         }
 
         val step = state.currentStep ?: return
-        val visible = computeVisibleElementIds(step, state.stepProgress, isPlaying = true)
+        val visible = computeVisibleElementIds(lesson, state.currentStepIndex, step, state.stepProgress, isPlaying = true)
         _uiState.value = state.copy(
             isPlaying = true,
             visibleElementIds = visible,
@@ -408,8 +415,13 @@ class TutorController(
 
     private fun updateProgressState(progress: Float, isPlaying: Boolean) {
         val state = _uiState.value
+        val lesson = state.lesson
         val step = state.currentStep
-        val visible = step?.let { computeVisibleElementIds(it, progress, isPlaying) } ?: emptyList()
+        val visible = if (lesson != null && step != null) {
+            computeVisibleElementIds(lesson, state.currentStepIndex, step, progress, isPlaying)
+        } else {
+            emptyList()
+        }
         if (state.stepProgress == progress &&
             state.isPlaying == isPlaying &&
             state.visibleElementIds == visible
@@ -423,14 +435,24 @@ class TutorController(
         )
     }
 
-    private fun computeVisibleElementIds(step: LessonStep, progress: Float, isPlaying: Boolean): List<String> =
-        step.elements
+    private fun computeVisibleElementIds(
+        lesson: Lesson,
+        stepIndex: Int,
+        step: LessonStep,
+        progress: Float,
+        isPlaying: Boolean,
+    ): List<String> {
+        val previous = collectPreviousStepElements(lesson.steps, stepIndex).map { it.id }
+        val current = step.elements
             .filter { isElementVisibleAt(progress, isPlaying, it) }
             .map { it.id }
+        return previous + current
+    }
 
     private fun createMediaPlayer(file: File, stepIndex: Int, lesson: Lesson): MediaPlayer? {
         return runCatching {
             MediaPlayer().apply {
+                setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -513,10 +535,10 @@ class TutorController(
     private fun estimateDurationMs(step: LessonStep): Long {
         step.durationMs?.let { if (it > 0L) return it }
         val words = step.narration.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        if (words <= 0) return 5000L
-        // ~2.4 words/sec natural Hinglish/English tutor pacing
-        val computed = ((words / 2.4) * 1000.0).toLong()
-        return computed.coerceIn(4000L, 18000L)
+        if (words <= 0) return 6000L
+        // ~2.2 words/sec natural Hinglish/English tutor pacing, minimum 6 seconds
+        val computed = ((words / 2.2) * 1000.0).toLong()
+        return computed.coerceIn(6000L, 22000L)
     }
 
     private fun runOnMainSync(action: () -> Unit) {

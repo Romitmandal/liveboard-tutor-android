@@ -69,6 +69,7 @@ data class LessonStep(
     val narration: String,
     val audioFile: String? = null,
     val durationMs: Long? = null,
+    val clearPrevious: Boolean = false,
     val elements: List<BoardElement> = emptyList(),
 )
 
@@ -107,9 +108,9 @@ data class BridgeStatus(
 ) {
     val pillText: String
         get() = when (state) {
-            ServerRunState.RUNNING -> "Bridge Ready :$port"
+            ServerRunState.RUNNING -> "Bridge ON :$port"
             ServerRunState.STARTING -> "Starting :$port"
-            ServerRunState.STOPPED -> "Bridge Off"
+            ServerRunState.STOPPED -> "Bridge OFF"
             ServerRunState.ERROR -> "Port :$port Error"
         }
 }
@@ -144,6 +145,31 @@ data class TutorUiState(
 
     val totalSteps: Int
         get() = lesson?.steps?.size ?: 0
+
+    val previousCompletedElements: List<BoardElement>
+        get() {
+            val steps = lesson?.steps ?: return emptyList()
+            if (currentStepIndex <= 0) return emptyList()
+            return collectPreviousStepElements(steps, currentStepIndex)
+        }
+}
+
+fun collectPreviousStepElements(steps: List<LessonStep>, currentStepIndex: Int): List<BoardElement> {
+    if (currentStepIndex <= 0 || steps.isEmpty()) return emptyList()
+    val safeCurrent = currentStepIndex.coerceAtMost(steps.lastIndex)
+    var startIndex = 0
+    for (i in safeCurrent downTo 0) {
+        if (steps[i].clearPrevious) {
+            startIndex = i
+            break
+        }
+    }
+    if (startIndex >= safeCurrent) return emptyList()
+    val result = ArrayList<BoardElement>()
+    for (i in startIndex until safeCurrent) {
+        result.addAll(steps[i].elements)
+    }
+    return result
 }
 
 fun isElementVisibleAt(stepProgress: Float, isPlaying: Boolean, element: BoardElement): Boolean {

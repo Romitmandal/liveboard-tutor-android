@@ -35,6 +35,7 @@ class BridgeService : Service() {
         val app = application as LiveBoardApp
         when (intent?.action) {
             ACTION_STOP -> {
+                app.setBridgeEnabledFlag(false)
                 stopServer(app)
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -43,13 +44,15 @@ class BridgeService : Service() {
             ACTION_RESTART -> {
                 val requestedPort = intent.getIntExtra(EXTRA_PORT, app.preferences.port)
                 app.preferences.port = requestedPort
+                app.setBridgeEnabledFlag(true)
                 promoteToForeground(app.preferences.port, "Restarting bridge on :${app.preferences.port}")
                 startServer(app, app.preferences.port)
             }
             else -> {
                 val port = intent?.getIntExtra(EXTRA_PORT, app.preferences.port) ?: app.preferences.port
                 app.preferences.port = port
-                promoteToForeground(port, "Bridge Ready · http://127.0.0.1:$port")
+                app.setBridgeEnabledFlag(true)
+                promoteToForeground(port, "Bridge ON · http://127.0.0.1:$port")
                 if (server == null || server?.listeningPort != port || server?.isAlive != true) {
                     startServer(app, port)
                 }

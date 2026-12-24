@@ -1,6 +1,5 @@
 package com.romit.liveboardtutor.ui.components
 
-import android.graphics.BitmapFactory
 import android.graphics.PathMeasure
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
@@ -46,12 +45,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -75,6 +73,7 @@ import com.romit.liveboardtutor.data.isElementVisibleAt
 import com.romit.liveboardtutor.ui.AppIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -83,7 +82,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private object BoardBitmapCache {
-    private val cache = LruCache<String, ImageBitmap>(6)
+    private val cache = LruCache<String, ImageBitmap>(8)
 
     fun get(key: String): ImageBitmap? = cache.get(key)
     fun put(key: String, bitmap: ImageBitmap) {
@@ -91,12 +90,16 @@ private object BoardBitmapCache {
     }
 }
 
+private const val PREVIOUS_STEP_DIM_ALPHA = 0.36f
+
 @Composable
 fun WhiteboardCanvas(
     lessonId: String?,
+    previousElements: List<BoardElement>,
     step: LessonStep?,
     stepProgress: Float,
     isPlaying: Boolean,
+    diagramsFolderUri: String?,
     repository: LessonRepository,
     modifier: Modifier = Modifier,
 ) {
@@ -107,23 +110,23 @@ fun WhiteboardCanvas(
     val dotColor = if (darkBoard) Color(0xFF1F2B3D) else Color(0xFFD8E0EC)
 
     val textMeasurer = rememberTextMeasurer()
-    var scale by remember(lessonId, step?.id) { mutableFloatStateOf(1f) }
-    var pan by remember(lessonId, step?.id) { mutableStateOf(Offset.Zero) }
+    var scale by remember(lessonId) { mutableFloatStateOf(1f) }
+    var pan by remember(lessonId) { mutableStateOf(Offset.Zero) }
 
-    val loadedImages = remember(lessonId, step?.id) { mutableStateMapOf<String, ImageBitmap>() }
-    LaunchedEffect(lessonId, step?.id) {
-        if (lessonId.isNullOrBlank() || step == null) return@LaunchedEffect
-        val imageElements = step.elements.filter { it.type == ElementType.IMAGE && !it.imagePath.isNullOrBlank() }
-        for (el in imageElements) {
-            val file = repository.resolveMediaFile(lessonId, el.imagePath) ?: continue
-            val cacheKey = "${file.absolutePath}:${file.lastModified()}"
+    val loadedImages = remember(lessonId, diagramsFolderUri) { mutableStateMapOf<String, ImageBitmap>() }
+    LaunchedEffect(lessonId, step?.id, previousElements.size, diagramsFolderUri) {
+        if (lessonId.isNullOrBlank()) return@LaunchedEffect
+        val allImageElements = (previousElements + step?.elements.orEmpty())
+            .filter { it.type == ElementType.IMAGE && !it.imagePath.isNullOrBlank() }
+        for (el in allImageElements) {
+            val cacheKey = "$lessonId|${diagramsFolderUri.orEmpty()}|${el.imagePath}"
             val cached = BoardBitmapCache.get(cacheKey)
             if (cached != null) {
                 loadedImages[el.id] = cached
                 continue
             }
             val decoded = withContext(Dispatchers.IO) {
-                decodeDownsampledBitmap(file.absolutePath, maxDim = 1024)
+                repository.loadImageBitmap(lessonId, el.imagePath, diagramsFolderUri, maxDim = 1024)
             }
             if (decoded != null) {
                 BoardBitmapCache.put(cacheKey, decoded)
@@ -132,13 +135,15 @@ fun WhiteboardCanvas(
         }
     }
 
-    val shape = RoundedCornerShape(16.dp)
+    val isTransformed = scale > 1.04f || abs(pan.x) > 4f || abs(pan.y) > 4f
+    val shape = RoundedCornerShape(14.dp)
+
     Box(
         modifier = modifier
             .clip(shape)
             .background(boardBg)
             .border(1.dp, boardBorder, shape)
-            .pointerInput(lessonId, step?.id) {
+            .pointerInput(lessonId) {
                 detectTapGestures(
                     onDoubleTap = {
                         scale = 1f
@@ -146,15 +151,15 @@ fun WhiteboardCanvas(
                     }
                 )
             }
-            .pointerInput(lessonId, step?.id) {
+            .pointerInput(lessonId) {
                 detectTransformGestures { _, panChange, zoomChange, _ ->
                     val newScale = (scale * zoomChange).coerceIn(1f, 3.5f)
                     if (newScale <= 1.01f) {
                         scale = 1f
                         pan = Offset.Zero
                     } else {
-                        val maxPanX = size.width * (newScale - 1f) * 0.5f
-                        val maxPanY = size.height * (newScale - 1f) * 0.5f
+                        val maxPanX = size.width * (newScale - 1f) * 0.55f
+                        val maxPanY = size.height * (newScale - 1f) * 0.55f
                         scale = newScale
                         pan = Offset(
                             x = (pan.x + panChange.x).coerceIn(-maxPanX, maxPanX),
@@ -165,13 +170,12 @@ fun WhiteboardCanvas(
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Subtle dot grid (stationary background feel)
             drawDotGrid(dotColor, stepPx = 24.dp.toPx(), radiusPx = 1.15.dp.toPx())
 
-            if (step == null || step.elements.isEmpty()) return@Canvas
+            if (previousElements.isEmpty() && (step == null || step.elements.isEmpty())) return@Canvas
 
-            val padX = (size.width * 0.04f).coerceIn(12f, 28f)
-            val padY = (size.height * 0.05f).coerceIn(12f, 28f)
+            val padX = (size.width * 0.035f).coerceIn(10f, 24f)
+            val padY = (size.height * 0.04f).coerceIn(10f, 24f)
             val innerW = (size.width - padX * 2f).coerceAtLeast(1f)
             val innerH = (size.height - padY * 2f).coerceAtLeast(1f)
 
@@ -185,119 +189,51 @@ fun WhiteboardCanvas(
                 )
             }
 
-            for (el in step.elements) {
-                if (!isElementVisibleAt(stepProgress, isPlaying, el)) continue
-                val rawT = elementRevealFraction(stepProgress, el)
-                val easedT = easeOutCubic(rawT)
-                val baseColor = adaptColorForBoard(
-                    LessonParser.parseColor(el.colorHex),
+            // 1) Completed elements from previous steps (softly dimmed for visual hierarchy)
+            for (el in previousElements) {
+                drawBoardElement(
+                    el = el,
+                    bitmap = loadedImages[el.id],
+                    mapPoint = ::mapPoint,
+                    boardW = innerW * scale,
+                    boardH = innerH * scale,
+                    rawT = 1f,
+                    easedT = 1f,
+                    dimFactor = PREVIOUS_STEP_DIM_ALPHA,
+                    scale = scale,
                     darkBoard = darkBoard,
+                    textMeasurer = textMeasurer,
+                    drawStylus = false,
                 )
-                val customFill = el.fillColorHex?.let {
-                    adaptColorForBoard(LessonParser.parseColor(it), darkBoard = darkBoard)
-                }
-                val strokePx = (el.strokeWidth.dp.toPx() * scale).coerceIn(1.5f, 18f)
-                val drawStylusTip = isPlaying && rawT > 0.01f && rawT < 0.99f
+            }
 
-                when (el.type) {
-                    ElementType.BOX -> drawAnimatedBox(
-                        el = el,
-                        mapPoint = ::mapPoint,
-                        boardW = innerW * scale,
-                        boardH = innerH * scale,
-                        rawT = rawT,
-                        easedT = easedT,
-                        inkColor = baseColor,
-                        fillOverride = customFill,
-                        strokePx = strokePx,
-                        darkBoard = darkBoard,
-                        textMeasurer = textMeasurer,
-                        drawStylus = drawStylusTip,
-                    )
-
-                    ElementType.CIRCLE, ElementType.ELLIPSE -> drawAnimatedOval(
-                        el = el,
-                        mapPoint = ::mapPoint,
-                        boardW = innerW * scale,
-                        boardH = innerH * scale,
-                        rawT = rawT,
-                        easedT = easedT,
-                        inkColor = baseColor,
-                        fillOverride = customFill,
-                        strokePx = strokePx,
-                        darkBoard = darkBoard,
-                        textMeasurer = textMeasurer,
-                        drawStylus = drawStylusTip,
-                    )
-
-                    ElementType.ARROW -> drawAnimatedArrow(
-                        el = el,
-                        mapPoint = ::mapPoint,
-                        rawT = rawT,
-                        easedT = easedT,
-                        inkColor = baseColor,
-                        strokePx = strokePx,
-                        scale = scale,
-                        textMeasurer = textMeasurer,
-                        drawStylus = drawStylusTip,
-                    )
-
-                    ElementType.LINE -> drawAnimatedLine(
-                        el = el,
-                        mapPoint = ::mapPoint,
-                        easedT = easedT,
-                        inkColor = baseColor,
-                        strokePx = strokePx,
-                        drawStylus = drawStylusTip,
-                    )
-
-                    ElementType.TEXT -> drawAnimatedText(
-                        el = el,
-                        mapPoint = ::mapPoint,
-                        boardW = innerW * scale,
-                        boardH = innerH * scale,
-                        rawT = rawT,
-                        easedT = easedT,
-                        inkColor = baseColor,
-                        textMeasurer = textMeasurer,
-                    )
-
-                    ElementType.HIGHLIGHT, ElementType.UNDERLINE -> drawAnimatedHighlight(
-                        el = el,
-                        mapPoint = ::mapPoint,
-                        boardW = innerW * scale,
-                        boardH = innerH * scale,
-                        easedT = easedT,
-                        inkColor = baseColor,
-                        strokePx = strokePx,
-                        darkBoard = darkBoard,
-                    )
-
-                    ElementType.PATH -> drawAnimatedPath(
-                        el = el,
-                        mapPoint = ::mapPoint,
-                        easedT = easedT,
-                        inkColor = baseColor,
-                        strokePx = strokePx,
-                        drawStylus = drawStylusTip,
-                    )
-
-                    ElementType.IMAGE -> drawAnimatedImage(
+            // 2) Active step elements animated in sync with audio / fallback master clock
+            if (step != null) {
+                for (el in step.elements) {
+                    if (!isElementVisibleAt(stepProgress, isPlaying, el)) continue
+                    val rawT = elementRevealFraction(stepProgress, el)
+                    val easedT = easeOutCubic(rawT)
+                    val drawStylusTip = isPlaying && rawT > 0.01f && rawT < 0.99f
+                    drawBoardElement(
                         el = el,
                         bitmap = loadedImages[el.id],
                         mapPoint = ::mapPoint,
                         boardW = innerW * scale,
                         boardH = innerH * scale,
+                        rawT = rawT,
                         easedT = easedT,
-                        inkColor = baseColor,
+                        dimFactor = 1f,
+                        scale = scale,
                         darkBoard = darkBoard,
+                        textMeasurer = textMeasurer,
+                        drawStylus = drawStylusTip,
                     )
                 }
             }
         }
 
-        // Empty state hint if a lesson has no elements on the active step
-        if (step == null || step.elements.isEmpty()) {
+        // Empty / ready states
+        if (previousElements.isEmpty() && (step == null || step.elements.isEmpty())) {
             Text(
                 text = "Waiting for lesson payload on POST /draw",
                 style = MaterialTheme.typography.bodyMedium,
@@ -306,9 +242,9 @@ fun WhiteboardCanvas(
                     .align(Alignment.Center)
                     .padding(24.dp),
             )
-        } else if (stepProgress <= 0f && !isPlaying) {
+        } else if (step != null && stepProgress <= 0f && !isPlaying && previousElements.isEmpty()) {
             Surface(
-                color = colorScheme.surface.copy(alpha = 0.88f),
+                color = colorScheme.surface.copy(alpha = 0.9f),
                 shape = RoundedCornerShape(999.dp),
                 tonalElevation = 2.dp,
                 modifier = Modifier
@@ -316,7 +252,7 @@ fun WhiteboardCanvas(
                     .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(999.dp)),
             ) {
                 Text(
-                    text = "Tap Play to draw step ${step.label}",
+                    text = "Tap Play to animate ${step.label}",
                     style = MaterialTheme.typography.labelMedium,
                     color = colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -324,9 +260,9 @@ fun WhiteboardCanvas(
             }
         }
 
-        // Subtle Reset Zoom chip when zoomed in
+        // Explicit "Reset View" button when zoomed or panned
         AnimatedVisibility(
-            visible = scale > 1.05f,
+            visible = isTransformed,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -339,29 +275,154 @@ fun WhiteboardCanvas(
                     pan = Offset.Zero
                 },
                 shape = RoundedCornerShape(999.dp),
-                color = colorScheme.surface.copy(alpha = 0.92f),
+                color = colorScheme.surface.copy(alpha = 0.94f),
                 shadowElevation = 2.dp,
                 modifier = Modifier.border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(999.dp)),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
                     Icon(
                         imageVector = AppIcons.ZoomReset,
-                        contentDescription = "Reset zoom",
+                        contentDescription = "Reset View",
                         tint = colorScheme.primary,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "${((scale * 10f).roundToInt() / 10f)}x",
+                        text = "Reset View · ${((scale * 10f).roundToInt() / 10f)}x",
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurface,
                     )
                 }
             }
         }
+    }
+}
+
+private fun DrawScope.drawBoardElement(
+    el: BoardElement,
+    bitmap: ImageBitmap?,
+    mapPoint: (Float, Float) -> Offset,
+    boardW: Float,
+    boardH: Float,
+    rawT: Float,
+    easedT: Float,
+    dimFactor: Float,
+    scale: Float,
+    darkBoard: Boolean,
+    textMeasurer: TextMeasurer,
+    drawStylus: Boolean,
+) {
+    val baseColor = adaptColorForBoard(LessonParser.parseColor(el.colorHex), darkBoard)
+        .let { it.copy(alpha = it.alpha * dimFactor) }
+    val customFill = el.fillColorHex?.let {
+        adaptColorForBoard(LessonParser.parseColor(it), darkBoard)
+            .let { c -> c.copy(alpha = c.alpha * dimFactor) }
+    }
+    val strokePx = (el.strokeWidth.dp.toPx() * scale).coerceIn(1.5f, 18f)
+
+    when (el.type) {
+        ElementType.BOX -> drawAnimatedBox(
+            el = el,
+            mapPoint = mapPoint,
+            boardW = boardW,
+            boardH = boardH,
+            rawT = rawT,
+            easedT = easedT,
+            inkColor = baseColor,
+            fillOverride = customFill,
+            strokePx = strokePx,
+            dimFactor = dimFactor,
+            darkBoard = darkBoard,
+            textMeasurer = textMeasurer,
+            drawStylus = drawStylus,
+        )
+
+        ElementType.CIRCLE, ElementType.ELLIPSE -> drawAnimatedOval(
+            el = el,
+            mapPoint = mapPoint,
+            boardW = boardW,
+            boardH = boardH,
+            rawT = rawT,
+            easedT = easedT,
+            inkColor = baseColor,
+            fillOverride = customFill,
+            strokePx = strokePx,
+            dimFactor = dimFactor,
+            darkBoard = darkBoard,
+            textMeasurer = textMeasurer,
+            drawStylus = drawStylus,
+        )
+
+        ElementType.ARROW -> drawAnimatedArrow(
+            el = el,
+            mapPoint = mapPoint,
+            rawT = rawT,
+            easedT = easedT,
+            inkColor = baseColor,
+            strokePx = strokePx,
+            dimFactor = dimFactor,
+            scale = scale,
+            textMeasurer = textMeasurer,
+            drawStylus = drawStylus,
+        )
+
+        ElementType.LINE -> drawAnimatedLine(
+            el = el,
+            mapPoint = mapPoint,
+            easedT = easedT,
+            inkColor = baseColor,
+            strokePx = strokePx,
+            drawStylus = drawStylus,
+        )
+
+        ElementType.TEXT -> drawAnimatedText(
+            el = el,
+            mapPoint = mapPoint,
+            boardW = boardW,
+            boardH = boardH,
+            rawT = rawT,
+            easedT = easedT,
+            inkColor = baseColor,
+            dimFactor = dimFactor,
+            textMeasurer = textMeasurer,
+        )
+
+        ElementType.HIGHLIGHT, ElementType.UNDERLINE -> drawAnimatedHighlight(
+            el = el,
+            mapPoint = mapPoint,
+            boardW = boardW,
+            boardH = boardH,
+            easedT = easedT,
+            inkColor = baseColor,
+            strokePx = strokePx,
+            dimFactor = dimFactor,
+            darkBoard = darkBoard,
+        )
+
+        ElementType.PATH -> drawAnimatedPath(
+            el = el,
+            mapPoint = mapPoint,
+            easedT = easedT,
+            inkColor = baseColor,
+            strokePx = strokePx,
+            drawStylus = drawStylus,
+        )
+
+        ElementType.IMAGE -> drawAnimatedImage(
+            el = el,
+            bitmap = bitmap,
+            mapPoint = mapPoint,
+            boardW = boardW,
+            boardH = boardH,
+            easedT = easedT,
+            dimFactor = dimFactor,
+            inkColor = baseColor,
+            darkBoard = darkBoard,
+            textMeasurer = textMeasurer,
+        )
     }
 }
 
@@ -387,6 +448,7 @@ private fun DrawScope.drawAnimatedBox(
     inkColor: Color,
     fillOverride: Color?,
     strokePx: Float,
+    dimFactor: Float,
     darkBoard: Boolean,
     textMeasurer: TextMeasurer,
     drawStylus: Boolean,
@@ -394,19 +456,17 @@ private fun DrawScope.drawAnimatedBox(
     val tl = mapPoint(el.x, el.y)
     val w = (el.w * boardW).coerceAtLeast(12f)
     val h = (el.h * boardH).coerceAtLeast(12f)
-    val corner = (min(w, h) * 0.14f).coerceIn(8f, 26f)
+    val corner = (min(w, h) * 0.14f).coerceIn(8f, 24f)
 
-    // Soft translucent fill fades in as outline completes
-    val fillAlpha = ((rawT - 0.1f) / 0.65f).coerceIn(0f, 1f) * (if (darkBoard) 0.22f else 0.11f)
-    val fillColor = (fillOverride ?: inkColor).copy(alpha = fillAlpha)
+    val fillAlpha = ((rawT - 0.1f) / 0.65f).coerceIn(0f, 1f) * (if (darkBoard) 0.22f else 0.11f) * dimFactor
+    val fillBase = fillOverride ?: inkColor
     drawRoundRect(
-        color = fillColor,
+        color = fillBase.copy(alpha = fillAlpha),
         topLeft = tl,
         size = Size(w, h),
         cornerRadius = CornerRadius(corner, corner),
     )
 
-    // Progressive perimeter stroke using PathMeasure
     val fullPath = Path().apply {
         addRoundRect(
             RoundRect(
@@ -417,14 +477,13 @@ private fun DrawScope.drawAnimatedBox(
     }
     drawMeasuredSegment(fullPath, easedT, inkColor, strokePx, el.dashed, drawStylus)
 
-    // Centered wrapped text
     if (!el.text.isNullOrBlank()) {
-        val textAlpha = ((rawT - 0.22f) / 0.55f).coerceIn(0f, 1f)
+        val textAlpha = ((rawT - 0.22f) / 0.55f).coerceIn(0f, 1f) * dimFactor
         if (textAlpha > 0.01f) {
             val textColor = if (darkBoard) {
-                lerp(inkColor, Color(0xFFF8FAFC), 0.72f).copy(alpha = textAlpha)
+                lerp(inkColor.copy(alpha = 1f), Color(0xFFF8FAFC), 0.72f).copy(alpha = textAlpha)
             } else {
-                lerp(inkColor, Color(0xFF0F172A), 0.55f).copy(alpha = textAlpha)
+                lerp(inkColor.copy(alpha = 1f), Color(0xFF0F172A), 0.55f).copy(alpha = textAlpha)
             }
             drawFittedBoxText(
                 text = el.text,
@@ -449,6 +508,7 @@ private fun DrawScope.drawAnimatedOval(
     inkColor: Color,
     fillOverride: Color?,
     strokePx: Float,
+    dimFactor: Float,
     darkBoard: Boolean,
     textMeasurer: TextMeasurer,
     drawStylus: Boolean,
@@ -463,7 +523,7 @@ private fun DrawScope.drawAnimatedOval(
         tl to Size(rawW, rawH)
     }
 
-    val fillAlpha = ((rawT - 0.1f) / 0.65f).coerceIn(0f, 1f) * (if (darkBoard) 0.24f else 0.12f)
+    val fillAlpha = ((rawT - 0.1f) / 0.65f).coerceIn(0f, 1f) * (if (darkBoard) 0.24f else 0.12f) * dimFactor
     drawOval(
         color = (fillOverride ?: inkColor).copy(alpha = fillAlpha),
         topLeft = ovalTl,
@@ -476,12 +536,12 @@ private fun DrawScope.drawAnimatedOval(
     drawMeasuredSegment(fullPath, easedT, inkColor, strokePx, el.dashed, drawStylus)
 
     if (!el.text.isNullOrBlank()) {
-        val textAlpha = ((rawT - 0.25f) / 0.5f).coerceIn(0f, 1f)
+        val textAlpha = ((rawT - 0.25f) / 0.5f).coerceIn(0f, 1f) * dimFactor
         if (textAlpha > 0.01f) {
             val textColor = if (darkBoard) {
-                lerp(inkColor, Color(0xFFF8FAFC), 0.72f).copy(alpha = textAlpha)
+                lerp(inkColor.copy(alpha = 1f), Color(0xFFF8FAFC), 0.72f).copy(alpha = textAlpha)
             } else {
-                lerp(inkColor, Color(0xFF0F172A), 0.55f).copy(alpha = textAlpha)
+                lerp(inkColor.copy(alpha = 1f), Color(0xFF0F172A), 0.55f).copy(alpha = textAlpha)
             }
             drawFittedBoxText(
                 text = el.text,
@@ -503,6 +563,7 @@ private fun DrawScope.drawAnimatedArrow(
     easedT: Float,
     inkColor: Color,
     strokePx: Float,
+    dimFactor: Float,
     scale: Float,
     textMeasurer: TextMeasurer,
     drawStylus: Boolean,
@@ -527,7 +588,7 @@ private fun DrawScope.drawAnimatedArrow(
     val headT = ((rawT - 0.65f) / 0.35f).coerceIn(0f, 1f)
     if (headT > 0.01f) {
         val angle = atan2(end.y - start.y, end.x - start.x)
-        val wingLen = (11.dp.toPx() * scale).coerceIn(10f, 28f) * easeOutCubic(headT)
+        val wingLen = (11.dp.toPx() * scale).coerceIn(10f, 26f) * easeOutCubic(headT)
         val spread = 0.52f
         val left = Offset(
             end.x - wingLen * cos(angle - spread),
@@ -554,7 +615,7 @@ private fun DrawScope.drawAnimatedArrow(
     }
 
     if (!el.text.isNullOrBlank() && rawT >= 0.4f) {
-        val alpha = ((rawT - 0.4f) / 0.4f).coerceIn(0f, 1f)
+        val alpha = ((rawT - 0.4f) / 0.4f).coerceIn(0f, 1f) * dimFactor
         val mid = Offset((start.x + end.x) / 2f, (start.y + end.y) / 2f)
         val result = textMeasurer.measure(
             text = el.text,
@@ -608,24 +669,25 @@ private fun DrawScope.drawAnimatedText(
     rawT: Float,
     easedT: Float,
     inkColor: Color,
+    dimFactor: Float,
     textMeasurer: TextMeasurer,
 ) {
     val text = el.text.orEmpty()
     if (text.isBlank()) return
     val tl = mapPoint(el.x, el.y)
     val maxWidthPx = if (el.w > 0.02f) (el.w * boardW).roundToInt().coerceAtLeast(60)
-    else (boardW * 0.85f).roundToInt().coerceAtLeast(60)
+    else (boardW * 0.88f).roundToInt().coerceAtLeast(60)
     val fontSizePx = if (el.fontSizeSp != null) {
         el.fontSizeSp.sp.toPx()
     } else {
-        (min(boardW, boardH) * 0.055f).coerceIn(13.sp.toPx(), 24.sp.toPx())
+        (min(boardW, boardH) * 0.052f).coerceIn(12.sp.toPx(), 22.sp.toPx())
     }
     val style = TextStyle(
-        color = inkColor.copy(alpha = (rawT * 1.6f).coerceIn(0f, 1f)),
+        color = inkColor.copy(alpha = (rawT * 1.6f).coerceIn(0f, 1f) * dimFactor),
         fontSize = fontSizePx.toSp(),
         fontWeight = if (el.bold) FontWeight.Bold else FontWeight.Medium,
         textAlign = TextAlign.Center,
-        lineHeight = (fontSizePx * 1.28f).toSp(),
+        lineHeight = (fontSizePx * 1.24f).toSp(),
     )
     val measured = textMeasurer.measure(
         text = text,
@@ -646,7 +708,7 @@ private fun DrawScope.drawAnimatedText(
     ) {
         drawText(
             textLayoutResult = measured,
-            topLeft = Offset(xOffset, tl.y + (1f - easedT) * 6f),
+            topLeft = Offset(xOffset, tl.y + (1f - easedT) * 5f),
         )
     }
 }
@@ -659,9 +721,10 @@ private fun DrawScope.drawAnimatedHighlight(
     easedT: Float,
     inkColor: Color,
     strokePx: Float,
+    dimFactor: Float,
     darkBoard: Boolean,
 ) {
-    val alpha = if (darkBoard) 0.42f else 0.30f
+    val alpha = (if (darkBoard) 0.42f else 0.30f) * dimFactor
     if (el.w > 0f && el.h > 0f) {
         val tl = mapPoint(el.x, el.y)
         val curW = (el.w * boardW * easedT).coerceAtLeast(1f)
@@ -680,7 +743,7 @@ private fun DrawScope.drawAnimatedHighlight(
             start.y + (end.y - start.y) * easedT,
         )
         drawLine(
-            color = inkColor.copy(alpha = if (el.type == ElementType.UNDERLINE) 0.85f else alpha),
+            color = inkColor.copy(alpha = if (el.type == ElementType.UNDERLINE) 0.85f * dimFactor else alpha),
             start = start,
             end = cur,
             strokeWidth = if (el.type == ElementType.UNDERLINE) strokePx else strokePx * 3.5f,
@@ -716,27 +779,39 @@ private fun DrawScope.drawAnimatedImage(
     boardW: Float,
     boardH: Float,
     easedT: Float,
+    dimFactor: Float,
     inkColor: Color,
     darkBoard: Boolean,
+    textMeasurer: TextMeasurer,
 ) {
     val tl = mapPoint(el.x, el.y)
-    val boxW = (el.w * boardW).coerceAtLeast(20f)
-    val boxH = (el.h * boardH).coerceAtLeast(20f)
+    val boxW = (el.w * boardW).coerceAtLeast(24f)
+    val boxH = (el.h * boardH).coerceAtLeast(24f)
     val corner = CornerRadius(12f, 12f)
 
     if (bitmap == null) {
         drawRoundRect(
-            color = inkColor.copy(alpha = (if (darkBoard) 0.18f else 0.1f) * easedT),
+            color = inkColor.copy(alpha = (if (darkBoard) 0.16f else 0.08f) * easedT),
             topLeft = tl,
             size = Size(boxW, boxH),
             cornerRadius = corner,
         )
         drawRoundRect(
-            color = inkColor.copy(alpha = 0.5f * easedT),
+            color = inkColor.copy(alpha = 0.55f * easedT),
             topLeft = tl,
             size = Size(boxW, boxH),
             cornerRadius = corner,
-            style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))),
+            style = Stroke(width = 1.8.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))),
+        )
+        val label = el.imagePath?.substringAfterLast('/')?.let { "Image: $it" } ?: "Image missing"
+        drawFittedBoxText(
+            text = label,
+            rectTopLeft = tl,
+            rectSize = Size(boxW, boxH),
+            color = inkColor.copy(alpha = 0.85f * easedT),
+            preferredSp = 11f,
+            bold = false,
+            textMeasurer = textMeasurer,
         )
         return
     }
@@ -758,7 +833,7 @@ private fun DrawScope.drawAnimatedImage(
         image = bitmap,
         dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
         dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
-        alpha = easedT,
+        alpha = easedT * dimFactor,
     )
 }
 
@@ -798,7 +873,7 @@ private fun DrawScope.drawMeasuredSegment(
 private fun DrawScope.drawStylusDot(point: Offset, color: Color, strokePx: Float) {
     drawCircle(
         color = color.copy(alpha = 0.28f),
-        radius = strokePx * 2.7f,
+        radius = strokePx * 2.6f,
         center = point,
     )
     drawCircle(
@@ -822,13 +897,13 @@ private fun DrawScope.drawFittedBoxText(
     bold: Boolean,
     textMeasurer: TextMeasurer,
 ) {
-    val padX = (rectSize.width * 0.1f).coerceIn(8f, 22f)
-    val padY = (rectSize.height * 0.1f).coerceIn(6f, 18f)
+    val padX = (rectSize.width * 0.09f).coerceIn(6f, 20f)
+    val padY = (rectSize.height * 0.09f).coerceIn(5f, 16f)
     val availW = (rectSize.width - padX * 2f).roundToInt().coerceAtLeast(24)
-    val availH = (rectSize.height - padY * 2f).coerceAtLeast(16f)
+    val availH = (rectSize.height - padY * 2f).coerceAtLeast(14f)
 
-    var candidateSp = preferredSp ?: ((min(rectSize.width, rectSize.height) / density) * 0.21f)
-        .coerceIn(11f, 20f)
+    var candidateSp = preferredSp ?: ((min(rectSize.width, rectSize.height) / density) * 0.22f)
+        .coerceIn(10.5f, 19f)
     var measured = textMeasurer.measure(
         text = text,
         style = TextStyle(
@@ -836,14 +911,13 @@ private fun DrawScope.drawFittedBoxText(
             fontSize = candidateSp.sp,
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center,
-            lineHeight = (candidateSp * 1.2f).sp,
+            lineHeight = (candidateSp * 1.18f).sp,
         ),
         constraints = Constraints(maxWidth = availW),
     )
 
-    // Shrink gracefully if text wraps taller than the box (essential in compact split-screen!)
-    while (measured.size.height > availH && candidateSp > 9.5f) {
-        candidateSp -= 1.2f
+    while (measured.size.height > availH && candidateSp > 8.5f) {
+        candidateSp -= 1.1f
         measured = textMeasurer.measure(
             text = text,
             style = TextStyle(
@@ -851,7 +925,7 @@ private fun DrawScope.drawFittedBoxText(
                 fontSize = candidateSp.sp,
                 fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
                 textAlign = TextAlign.Center,
-                lineHeight = (candidateSp * 1.18f).sp,
+                lineHeight = (candidateSp * 1.16f).sp,
             ),
             constraints = Constraints(maxWidth = availW),
         )
@@ -876,18 +950,3 @@ private fun adaptColorForBoard(color: Color, darkBoard: Boolean): Color {
 }
 
 private fun easeOutCubic(t: Float): Float = 1f - (1f - t.coerceIn(0f, 1f)).pow(3)
-
-private fun decodeDownsampledBitmap(path: String, maxDim: Int): ImageBitmap? = runCatching {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-    var sample = 1
-    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
-        sample *= 2
-    }
-    val opts = BitmapFactory.Options().apply {
-        inSampleSize = sample
-        inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
-    }
-    BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
-}.getOrNull()

@@ -1,6 +1,7 @@
 package com.romit.liveboardtutor.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,15 +38,19 @@ import kotlinx.coroutines.launch
 fun TutorScreen(
     uiState: TutorUiState,
     bridgeStatus: BridgeStatus,
+    bridgeEnabled: Boolean,
+    diagramsFolderUri: String?,
+    diagramsFolderLabel: String,
     themeMode: ThemeMode,
     autoPlayOnDraw: Boolean,
     repository: LessonRepository,
     controller: TutorController,
     onCycleTheme: () -> Unit,
     onSetAutoPlayOnDraw: (Boolean) -> Unit,
-    onStartBridge: (Int) -> Unit,
+    onToggleBridge: (Boolean) -> Unit,
     onRestartBridge: (Int) -> Unit,
-    onStopBridge: () -> Unit,
+    onPickDiagramsFolder: () -> Unit,
+    onResetDiagramsFolder: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val snackbarHostState = remember { SnackbarHostState() }
@@ -71,72 +76,98 @@ fun TutorScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) { innerPadding ->
-        Column(
+        // Responsive layout adapts cleanly between split-screen top half, floating windows, and full screen
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colorScheme.background)
                 .padding(innerPadding),
         ) {
-            TopStatusBar(
-                lessonTitle = uiState.lesson?.title.orEmpty(),
-                bridgeStatus = bridgeStatus,
-                themeMode = themeMode,
-                onOpenLessons = {
-                    savedLessons = repository.listLessons()
-                    showLessonsSheet = true
-                },
-                onOpenBridgeSettings = { showBridgeSheet = true },
-                onCycleTheme = onCycleTheme,
-            )
+            val compactMode = maxHeight < 540.dp
+            val boardPad = if (compactMode) 4.dp else 8.dp
 
-            HorizontalDivider(color = colorScheme.outlineVariant)
+            Column(modifier = Modifier.fillMaxSize()) {
+                TopStatusBar(
+                    lessonTitle = uiState.lesson?.title.orEmpty(),
+                    bridgeStatus = bridgeStatus,
+                    bridgeEnabled = bridgeEnabled,
+                    compactMode = compactMode,
+                    themeMode = themeMode,
+                    onOpenLessons = {
+                        savedLessons = repository.listLessons()
+                        showLessonsSheet = true
+                    },
+                    onToggleBridge = { enable ->
+                        onToggleBridge(enable)
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (enable) "Local Bridge turned ON (:${bridgeStatus.port})"
+                                else "Local Bridge turned OFF"
+                            )
+                        }
+                    },
+                    onOpenBridgeSettings = { showBridgeSheet = true },
+                    onCycleTheme = onCycleTheme,
+                )
 
-            WhiteboardCanvas(
-                lessonId = uiState.lesson?.lessonId,
-                step = uiState.currentStep,
-                stepProgress = uiState.stepProgress,
-                isPlaying = uiState.isPlaying,
-                repository = repository,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-            )
+                HorizontalDivider(color = colorScheme.outlineVariant)
 
-            HorizontalDivider(color = colorScheme.outlineVariant)
+                WhiteboardCanvas(
+                    lessonId = uiState.lesson?.lessonId,
+                    previousElements = uiState.previousCompletedElements,
+                    step = uiState.currentStep,
+                    stepProgress = uiState.stepProgress,
+                    isPlaying = uiState.isPlaying,
+                    diagramsFolderUri = diagramsFolderUri,
+                    repository = repository,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = boardPad, vertical = boardPad),
+                )
 
-            PlaybackDock(
-                uiState = uiState,
-                onTogglePlayPause = controller::togglePlayPause,
-                onPrevStep = controller::previousStep,
-                onNextStep = controller::nextStep,
-                onReplayStep = controller::replayStep,
-                onSeek = controller::seekTo,
-                onSelectStep = { idx -> controller.goToStep(idx, autoPlay = uiState.isPlaying) },
-                onCycleSpeed = { controller.cycleSpeed() },
-            )
+                HorizontalDivider(color = colorScheme.outlineVariant)
+
+                PlaybackDock(
+                    uiState = uiState,
+                    compactMode = compactMode,
+                    onTogglePlayPause = controller::togglePlayPause,
+                    onPrevStep = controller::previousStep,
+                    onNextStep = controller::nextStep,
+                    onReplayStep = controller::replayStep,
+                    onSeek = controller::seekTo,
+                    onSelectStep = { idx -> controller.goToStep(idx, autoPlay = uiState.isPlaying) },
+                    onCycleSpeed = { controller.cycleSpeed() },
+                )
+            }
         }
     }
 
     if (showBridgeSheet) {
         BridgeSettingsSheet(
             bridgeStatus = bridgeStatus,
+            bridgeEnabled = bridgeEnabled,
+            diagramsFolderUri = diagramsFolderUri,
+            diagramsFolderLabel = diagramsFolderLabel,
             autoPlayOnDraw = localAutoPlay,
+            repository = repository,
             onDismiss = { showBridgeSheet = false },
+            onToggleBridge = { enable ->
+                onToggleBridge(enable)
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (enable) "Local Bridge turned ON (:${bridgeStatus.port})"
+                        else "Local Bridge turned OFF"
+                    )
+                }
+            },
             onApplyPort = { newPort ->
                 onRestartBridge(newPort)
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar("Restarting bridge on :$newPort")
                 }
             },
-            onStartBridge = { port ->
-                onRestartBridge(port)
-            },
-            onStopBridge = {
-                onStopBridge()
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Bridge stopped")
-                }
-            },
+            onPickDiagramsFolder = onPickDiagramsFolder,
+            onResetDiagramsFolder = onResetDiagramsFolder,
             onToggleAutoPlay = { enabled ->
                 localAutoPlay = enabled
                 onSetAutoPlayOnDraw(enabled)

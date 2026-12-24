@@ -76,6 +76,7 @@ object LessonParser {
                 stepObj.has("durationSec") && !stepObj.isNull("durationSec") -> (stepObj.optDouble("durationSec", 0.0) * 1000.0).toLong().takeIf { it > 0L }
                 else -> null
             }
+            val clearPrevious = stepObj.optBoolean("clearPrevious", false)
             val elementsArray = stepObj.optJSONArray("elements") ?: JSONArray()
             val elements = ArrayList<BoardElement>(elementsArray.length())
             for (j in 0 until elementsArray.length()) {
@@ -89,6 +90,7 @@ object LessonParser {
                     narration = narration,
                     audioFile = audioFile,
                     durationMs = durationMs,
+                    clearPrevious = clearPrevious,
                     elements = elements,
                 )
             )
@@ -150,7 +152,8 @@ object LessonParser {
         val fontSizeSp = obj.optDoubleOrNull("fontSize")?.toFloat()?.coerceIn(8f, 48f)
         val bold = obj.optBoolean("bold", false)
         val dashed = obj.optBoolean("dashed", false)
-        val imagePath = obj.optStringOrNull("imageFile")
+        val imagePath = obj.optStringOrNull("imagePath")
+            ?: obj.optStringOrNull("imageFile")
             ?: obj.optStringOrNull("image")
             ?: obj.optStringOrNull("src")
             ?: obj.optStringOrNull("path")

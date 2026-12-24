@@ -204,6 +204,56 @@ object AppIcons {
         }
     }
 
+    val ChevronDown: ImageVector by lazy {
+        strokeIcon("ChevronDown") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6f, 9.5f); lineTo(12f, 15.5f); lineTo(18f, 9.5f)
+            }
+        }
+    }
+
+    val ChevronUp: ImageVector by lazy {
+        strokeIcon("ChevronUp") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6f, 14.5f); lineTo(12f, 8.5f); lineTo(18f, 14.5f)
+            }
+        }
+    }
+
+    val Folder: ImageVector by lazy {
+        strokeIcon("Folder") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(3.5f, 7f)
+                lineTo(3.5f, 17.5f)
+                arcTo(1.5f, 1.5f, 0f, false, false, 5f, 19f)
+                lineTo(19f, 19f)
+                arcTo(1.5f, 1.5f, 0f, false, false, 20.5f, 17.5f)
+                lineTo(20.5f, 9f)
+                arcTo(1.5f, 1.5f, 0f, false, false, 19f, 7.5f)
+                lineTo(11.5f, 7.5f)
+                lineTo(9.5f, 5.5f)
+                lineTo(5f, 5.5f)
+                arcTo(1.5f, 1.5f, 0f, false, false, 3.5f, 7f)
+                close()
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply(block).build()
 }

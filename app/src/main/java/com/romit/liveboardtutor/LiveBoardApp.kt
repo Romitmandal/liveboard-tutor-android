@@ -24,6 +24,15 @@ class LiveBoardApp : Application() {
     private val _bridgeStatus = MutableStateFlow(BridgeStatus())
     val bridgeStatus: StateFlow<BridgeStatus> = _bridgeStatus.asStateFlow()
 
+    private val _bridgeEnabled = MutableStateFlow(true)
+    val bridgeEnabled: StateFlow<Boolean> = _bridgeEnabled.asStateFlow()
+
+    private val _diagramsFolderUri = MutableStateFlow<String?>(null)
+    val diagramsFolderUri: StateFlow<String?> = _diagramsFolderUri.asStateFlow()
+
+    private val _diagramsFolderLabel = MutableStateFlow(BridgePreferences.DEFAULT_DIAGRAMS_LABEL)
+    val diagramsFolderLabel: StateFlow<String> = _diagramsFolderLabel.asStateFlow()
+
     private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
@@ -33,11 +42,26 @@ class LiveBoardApp : Application() {
         lessonRepository = LessonRepository(this)
         tutorController = TutorController(this, lessonRepository, preferences)
         _themeMode.value = preferences.themeMode
+        _bridgeEnabled.value = preferences.bridgeEnabled
+        _diagramsFolderUri.value = preferences.diagramsFolderUri
+        _diagramsFolderLabel.value = preferences.diagramsFolderLabel
         _bridgeStatus.value = BridgeStatus(port = preferences.port)
     }
 
     fun updateBridgeStatus(transform: (BridgeStatus) -> BridgeStatus) {
         _bridgeStatus.update(transform)
+    }
+
+    fun setBridgeEnabledFlag(enabled: Boolean) {
+        preferences.bridgeEnabled = enabled
+        _bridgeEnabled.value = enabled
+    }
+
+    fun setDiagramsFolder(uriString: String?, label: String) {
+        preferences.diagramsFolderUri = uriString
+        preferences.diagramsFolderLabel = label
+        _diagramsFolderUri.value = uriString
+        _diagramsFolderLabel.value = label
     }
 
     fun setThemeMode(mode: ThemeMode) {

@@ -1,9 +1,12 @@
 package com.romit.liveboardtutor
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.romit.liveboardtutor.data.BridgePreferences
 import com.romit.liveboardtutor.data.ThemeMode
 import com.romit.liveboardtutor.server.BridgeService
 import com.romit.liveboardtutor.ui.TutorScreen
@@ -26,18 +30,36 @@ class MainActivity : ComponentActivity() {
         // Bridge runs cleanly regardless of notification permission outcome.
     }
 
+    private val diagramsFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+            val app = application as LiveBoardApp
+            val label = formatTreeDisplayName(uri)
+            app.setDiagramsFolder(uri.toString(), label)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         val app = application as LiveBoardApp
         requestNotificationPermissionIfNeeded()
-        runCatching { BridgeService.start(this, app.preferences.port) }
+        if (app.preferences.bridgeEnabled) {
+            runCatching { BridgeService.start(this, app.preferences.port) }
+        }
 
         setContent {
             val themeMode by app.themeMode.collectAsStateWithLifecycle()
             val tutorState by app.tutorController.uiState.collectAsStateWithLifecycle()
             val bridgeStatus by app.bridgeStatus.collectAsStateWithLifecycle()
+            val bridgeEnabled by app.bridgeEnabled.collectAsStateWithLifecycle()
+            val diagramsFolderUri by app.diagramsFolderUri.collectAsStateWithLifecycle()
+            val diagramsFolderLabel by app.diagramsFolderLabel.collectAsStateWithLifecycle()
+
             val darkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -59,18 +81,42 @@ class MainActivity : ComponentActivity() {
                 TutorScreen(
                     uiState = tutorState,
                     bridgeStatus = bridgeStatus,
+                    bridgeEnabled = bridgeEnabled,
+                    diagramsFolderUri = diagramsFolderUri,
+                    diagramsFolderLabel = diagramsFolderLabel,
                     themeMode = themeMode,
                     autoPlayOnDraw = app.preferences.autoPlayOnDraw,
                     repository = app.lessonRepository,
                     controller = app.tutorController,
                     onCycleTheme = { app.cycleThemeMode() },
                     onSetAutoPlayOnDraw = { app.preferences.autoPlayOnDraw = it },
-                    onStartBridge = { port -> BridgeService.start(this, port) },
-                    onRestartBridge = { port -> BridgeService.restart(this, port) },
-                    onStopBridge = { BridgeService.stop(this) },
+                    onToggleBridge = { enabled ->
+                        app.setBridgeEnabledFlag(enabled)
+                        if (enabled) {
+                            BridgeService.start(this, app.preferences.port)
+                        } else {
+                            BridgeService.stop(this)
+                        }
+                    },
+                    onRestartBridge = { port ->
+                        app.setBridgeEnabledFlag(true)
+                        BridgeService.restart(this, port)
+                    },
+                    onPickDiagramsFolder = {
+                        runCatching { diagramsFolderPicker.launch(null) }
+                    },
+                    onResetDiagramsFolder = {
+                        app.setDiagramsFolder(null, BridgePreferences.DEFAULT_DIAGRAMS_LABEL)
+                    },
                 )
             }
         }
+    }
+
+    private fun formatTreeDisplayName(uri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
+        val tail = docId.substringAfterLast(':').trim('/').ifBlank { uri.lastPathSegment.orEmpty() }
+        return if (tail.isNotBlank()) tail else "Selected folder"
     }
 
     private fun requestNotificationPermissionIfNeeded() {
