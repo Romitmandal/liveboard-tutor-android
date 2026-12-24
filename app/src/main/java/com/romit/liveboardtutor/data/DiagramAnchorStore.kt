@@ -191,10 +191,10 @@ class DiagramAnchorStore(context: Context) {
 
     private fun readAnchorsWithDiagramName(file: File): Pair<String, List<DiagramAnchor>> {
         val fallbackName = file.name.removeSuffix(".json")
-        return runCatching {
+        return runCatching<Pair<String, List<DiagramAnchor>>> {
             val root = JSONObject(file.readText(Charsets.UTF_8))
             val diagramName = root.optString("diagram", fallbackName).ifBlank { fallbackName }
-            val arr = root.optJSONArray("anchors") ?: return@runCatching diagramName to emptyList()
+            val arr = root.optJSONArray("anchors") ?: return@runCatching diagramName to emptyList<DiagramAnchor>()
             val list = ArrayList<DiagramAnchor>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -223,8 +223,8 @@ class DiagramAnchorStore(context: Context) {
                     )
                 )
             }
-            diagramName to list
-        }.getOrDefault(fallbackName to emptyList())
+            diagramName to list.toList()
+        }.getOrDefault(fallbackName to emptyList<DiagramAnchor>())
     }
 
     private fun round4(value: Float): Double = (value.toDouble() * 10000.0).toLong() / 10000.0

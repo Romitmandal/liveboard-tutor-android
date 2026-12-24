@@ -740,7 +740,7 @@ internal fun InteractiveDiagramBlock(
                 }
 
                 // Subtle Reset View chip shown only when user manually pinched/panned
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = manualMode,
                     enter = fadeIn(),
                     exit = fadeOut(),
