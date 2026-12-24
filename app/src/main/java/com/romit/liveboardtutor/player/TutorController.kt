@@ -871,7 +871,7 @@ class TutorController(
                 )
                 setDataSource(file.absolutePath)
                 setOnPreparedListener { mp ->
-                    val preparedAction = {
+                    val preparedAction: () -> Unit = {
                         val currentState = _uiState.value
                         if (generation != prepareGeneration.get() ||
                             mediaPlayer !== mp ||
