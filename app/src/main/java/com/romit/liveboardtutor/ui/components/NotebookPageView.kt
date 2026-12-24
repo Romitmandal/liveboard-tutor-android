@@ -20,10 +20,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -167,6 +172,10 @@ fun NotebookPageView(
     repository: LessonRepository,
     anchorStore: DiagramAnchorStore,
     compactMode: Boolean,
+    fullScreen: Boolean = false,
+    controlsVisible: Boolean = true,
+    resetViewTrigger: Int = 0,
+    onAnyDiagramManualZoomChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalBoardPalette.current
@@ -174,6 +183,25 @@ fun NotebookPageView(
     val textMeasurer = rememberTextMeasurer(cacheSize = 32)
     val localDensity = LocalDensity.current
     val listState = rememberLazyListState()
+    val zoomedDiagramIds = remember { mutableStateMapOf<String, Boolean>() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            zoomedDiagramIds.clear()
+            onAnyDiagramManualZoomChanged?.invoke(false)
+        }
+    }
+
+    val handleDiagramZoomChanged: (String, Boolean) -> Unit = remember(onAnyDiagramManualZoomChanged) {
+        { id, zoomed ->
+            if (zoomed) {
+                zoomedDiagramIds[id] = true
+            } else {
+                zoomedDiagramIds.remove(id)
+            }
+            onAnyDiagramManualZoomChanged?.invoke(zoomedDiagramIds.isNotEmpty())
+        }
+    }
 
     // Reset scroll strictly when switching lessons — NEVER on theme switch!
     var lastLessonId by remember { mutableStateOf<String?>(null) }
@@ -369,13 +397,19 @@ fun NotebookPageView(
     val marginLinePx = with(localDensity) { marginLineDp.toPx() }
     val ruleStrokePx = with(localDensity) { 1.dp.toPx() }
     val marginStrokePx = with(localDensity) { 1.25.dp.toPx() }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(if (fullScreen) 0.dp else 14.dp)
+    val borderModifier = if (fullScreen) Modifier else Modifier.border(1.dp, palette.divider, shape)
+    val navBottomInset = if (fullScreen) {
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    } else {
+        0.dp
+    }
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(palette.canvasBackground)
-            .border(1.dp, palette.divider, shape)
+            .then(borderModifier)
             .drawBehind {
                 // 1) Static cached subtle paper grain tile (zero per-frame bitmap alloc)
                 drawRect(brush = grainBrush)
@@ -418,8 +452,8 @@ fun NotebookPageView(
                 contentPadding = PaddingValues(
                     start = contentStartDp,
                     end = contentEndDp,
-                    top = if (compactMode) 12.dp else 18.dp,
-                    bottom = 108.dp,
+                    top = if (fullScreen) 20.dp else if (compactMode) 12.dp else 18.dp,
+                    bottom = if (fullScreen) 180.dp + navBottomInset else 108.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(if (compactMode) 10.dp else 13.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -507,6 +541,9 @@ fun NotebookPageView(
                             progressProvider = progressProvider,
                             itemProgressProvider = itemProgressProvider,
                             loadedImage = entry.block.imagePath?.let { loadedImages[it] },
+                            showDiagramResetChip = !fullScreen || !controlsVisible,
+                            resetViewTrigger = resetViewTrigger,
+                            onDiagramManualZoomChanged = handleDiagramZoomChanged,
                         )
                     }
                 }
@@ -546,7 +583,8 @@ fun NotebookPageView(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 12.dp),
+                .then(if (fullScreen) Modifier.navigationBarsPadding() else Modifier)
+                .padding(end = 12.dp, bottom = if (fullScreen) 140.dp else 12.dp),
         ) {
             Surface(
                 onClick = {
@@ -633,6 +671,9 @@ private fun NotebookBlockRenderer(
     progressProvider: () -> Float,
     itemProgressProvider: (Int) -> Float,
     loadedImage: ImageBitmap?,
+    showDiagramResetChip: Boolean = true,
+    resetViewTrigger: Int = 0,
+    onDiagramManualZoomChanged: ((String, Boolean) -> Unit)? = null,
 ) {
     val accent = remember(block.colorHex, palette) {
         if (!block.colorHex.isNullOrBlank()) {
@@ -747,6 +788,9 @@ private fun NotebookBlockRenderer(
             renderPositionMsProvider = renderPositionMsProvider,
             progressProvider = progressProvider,
             textMeasurer = textMeasurer,
+            showResetChip = showDiagramResetChip,
+            resetViewTrigger = resetViewTrigger,
+            onManualZoomChanged = onDiagramManualZoomChanged,
         )
 
         BlockType.TABLE -> TableBlock(

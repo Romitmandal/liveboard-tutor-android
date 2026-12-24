@@ -12,9 +12,11 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +90,10 @@ fun WhiteboardCanvas(
     clockProvider: () -> PlaybackClockAnchor,
     diagramsFolderUri: String?,
     repository: LessonRepository,
+    fullScreen: Boolean = false,
+    controlsVisible: Boolean = true,
+    resetViewTrigger: Int = 0,
+    onTransformedChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -189,25 +195,47 @@ fun WhiteboardCanvas(
 
     val dotColor = palette.dotGrid.copy(alpha = if (palette.isDark) 0.85f else 0.78f)
     val isTransformed = scale > 1.04f || abs(pan.x) > 4f || abs(pan.y) > 4f
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(if (fullScreen) 0.dp else 14.dp)
+    val borderModifier = if (fullScreen) Modifier else Modifier.border(1.dp, palette.divider, shape)
+
+    LaunchedEffect(isTransformed) {
+        onTransformedChanged?.invoke(isTransformed)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onTransformedChanged?.invoke(false)
+        }
+    }
+    LaunchedEffect(resetViewTrigger) {
+        if (resetViewTrigger > 0 && isTransformed) {
+            scale = 1f
+            pan = Offset.Zero
+        }
+    }
+
+    val tapResetModifier = if (fullScreen) {
+        Modifier
+    } else {
+        Modifier.pointerInput(lessonId) {
+            detectTapGestures(
+                onDoubleTap = {
+                    scale = 1f
+                    pan = Offset.Zero
+                }
+            )
+        }
+    }
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(palette.canvasBackground)
-            .border(1.dp, palette.divider, shape)
+            .then(borderModifier)
             .onSizeChanged { sz ->
                 boardWidthPx = sz.width
                 boardHeightPx = sz.height
             }
-            .pointerInput(lessonId) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        scale = 1f
-                        pan = Offset.Zero
-                    }
-                )
-            }
+            .then(tapResetModifier)
             .pointerInput(lessonId) {
                 detectTransformGestures { _, panChange, zoomChange, _ ->
                     val newScale = (scale * zoomChange).coerceIn(1f, 3.5f)
@@ -336,13 +364,14 @@ fun WhiteboardCanvas(
             }
         }
 
-        // Explicit "Reset View" button when zoomed or panned
+        // Explicit "Reset View" button when zoomed or panned (hidden in Full-Screen when floating pill already shows it)
         AnimatedVisibility(
-            visible = isTransformed,
+            visible = isTransformed && (!fullScreen || !controlsVisible),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .then(if (fullScreen) Modifier.statusBarsPadding().displayCutoutPadding() else Modifier)
                 .padding(8.dp),
         ) {
             Surface(

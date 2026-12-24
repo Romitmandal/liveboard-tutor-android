@@ -47,6 +47,7 @@ fun TopStatusBar(
     onToggleBridge: (Boolean) -> Unit,
     onOpenBridgeSettings: () -> Unit,
     onCycleTheme: () -> Unit,
+    onEnterFullscreen: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -168,7 +169,7 @@ fun TopStatusBar(
 
             IconButton(
                 onClick = onCycleTheme,
-                modifier = Modifier.size(if (compactMode) 30.dp else 34.dp),
+                modifier = Modifier.size(if (compactMode) 28.dp else 34.dp),
             ) {
                 Icon(
                     imageVector = themeIcon,
@@ -179,8 +180,20 @@ fun TopStatusBar(
             }
 
             IconButton(
+                onClick = onEnterFullscreen,
+                modifier = Modifier.size(if (compactMode) 28.dp else 34.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Fullscreen,
+                    contentDescription = "Enter full-screen",
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (compactMode) 16.dp else 18.dp),
+                )
+            }
+
+            IconButton(
                 onClick = onOpenBridgeSettings,
-                modifier = Modifier.size(if (compactMode) 30.dp else 34.dp),
+                modifier = Modifier.size(if (compactMode) 28.dp else 34.dp),
             ) {
                 Icon(
                     imageVector = AppIcons.Settings,

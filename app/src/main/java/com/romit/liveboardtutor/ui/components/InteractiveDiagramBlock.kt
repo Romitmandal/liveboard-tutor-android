@@ -29,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -196,6 +198,9 @@ internal fun InteractiveDiagramBlock(
     renderPositionMsProvider: () -> Long,
     progressProvider: () -> Float,
     textMeasurer: TextMeasurer,
+    showResetChip: Boolean = true,
+    resetViewTrigger: Int = 0,
+    onManualZoomChanged: ((String, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val safeRatio = block.aspectRatio.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.55f, 3.0f) ?: 1.45f
@@ -218,6 +223,23 @@ internal fun InteractiveDiagramBlock(
     var manualScale by remember(block.id) { mutableFloatStateOf(1f) }
     var manualTx by remember(block.id) { mutableFloatStateOf(0f) }
     var manualTy by remember(block.id) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(block.id, manualMode) {
+        onManualZoomChanged?.invoke(block.id, manualMode)
+    }
+    DisposableEffect(block.id) {
+        onDispose {
+            onManualZoomChanged?.invoke(block.id, false)
+        }
+    }
+    LaunchedEffect(resetViewTrigger) {
+        if (resetViewTrigger > 0 && manualMode) {
+            manualMode = false
+            manualScale = 1f
+            manualTx = 0f
+            manualTy = 0f
+        }
+    }
 
     val density = LocalDensity.current
     val pathDrawer = remember { ReusablePathDrawer() }
@@ -741,7 +763,7 @@ internal fun InteractiveDiagramBlock(
 
                 // Subtle Reset View chip shown only when user manually pinched/panned
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = manualMode,
+                    visible = manualMode && showResetChip,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier

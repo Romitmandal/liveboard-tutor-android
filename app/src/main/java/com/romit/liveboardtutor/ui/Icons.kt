@@ -204,6 +204,38 @@ object AppIcons {
         }
     }
 
+    val Fullscreen: ImageVector by lazy {
+        strokeIcon("Fullscreen") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
+                moveTo(20f, 9f); lineTo(20f, 4f); lineTo(15f, 4f)
+                moveTo(4f, 15f); lineTo(4f, 20f); lineTo(9f, 20f)
+                moveTo(20f, 15f); lineTo(20f, 20f); lineTo(15f, 20f)
+            }
+        }
+    }
+
+    val ExitFullscreen: ImageVector by lazy {
+        strokeIcon("ExitFullscreen") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 4f); lineTo(9f, 9f); lineTo(4f, 9f)
+                moveTo(15f, 4f); lineTo(15f, 9f); lineTo(20f, 9f)
+                moveTo(9f, 20f); lineTo(9f, 15f); lineTo(4f, 15f)
+                moveTo(15f, 20f); lineTo(15f, 15f); lineTo(20f, 15f)
+            }
+        }
+    }
+
     val ChevronDown: ImageVector by lazy {
         strokeIcon("ChevronDown") {
             path(
