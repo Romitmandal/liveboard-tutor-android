@@ -12,10 +12,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.romit.liveboardtutor.data.BridgePreferences
 import com.romit.liveboardtutor.data.ThemeMode
@@ -60,10 +62,13 @@ class MainActivity : ComponentActivity() {
             val diagramsFolderUri by app.diagramsFolderUri.collectAsStateWithLifecycle()
             val diagramsFolderLabel by app.diagramsFolderLabel.collectAsStateWithLifecycle()
 
-            val darkTheme = when (themeMode) {
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
+            val darkTheme = themeMode == ThemeMode.MATTE_SLATE
+            val view = LocalView.current
+            SideEffect {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
             }
 
             DisposableEffect(tutorState.isPlaying) {
@@ -89,6 +94,7 @@ class MainActivity : ComponentActivity() {
                     repository = app.lessonRepository,
                     controller = app.tutorController,
                     onCycleTheme = { app.cycleThemeMode() },
+                    onSelectTheme = { mode -> app.setThemeMode(mode) },
                     onSetAutoPlayOnDraw = { app.preferences.autoPlayOnDraw = it },
                     onToggleBridge = { enabled ->
                         app.setBridgeEnabledFlag(enabled)

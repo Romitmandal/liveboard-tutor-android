@@ -5,92 +5,96 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val IndigoPrimary = Color(0xFF4F46E5)
-val IndigoSoft = Color(0xFF818CF8)
-val EmeraldAccent = Color(0xFF10B981)
-val EmeraldDeep = Color(0xFF059669)
-val AmberWarn = Color(0xFFF59E0B)
-val RoseError = Color(0xFFEF4444)
-
-private val LightColors = lightColorScheme(
-    primary = IndigoPrimary,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0E7FF),
-    onPrimaryContainer = Color(0xFF1E1B4B),
-    secondary = EmeraldDeep,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD1FAE5),
-    onSecondaryContainer = Color(0xFF064E3B),
-    background = Color(0xFFF3F5F9),
-    onBackground = Color(0xFF0F172A),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFE8ECF4),
-    onSurfaceVariant = Color(0xFF475569),
-    outline = Color(0xFFCBD5E1),
-    outlineVariant = Color(0xFFE2E8F0),
-    error = RoseError,
-    onError = Color.White,
+private val WarmPaperColors = lightColorScheme(
+    primary = WarmPaperPalette.accentBlue,
+    onPrimary = Color(0xFFFFFEFA),
+    primaryContainer = Color(0xFFDDE6EE),
+    onPrimaryContainer = Color(0xFF1D3956),
+    secondary = WarmPaperPalette.successGreen,
+    onSecondary = Color(0xFFFFFEFA),
+    secondaryContainer = Color(0xFFDFEBE2),
+    onSecondaryContainer = Color(0xFF21422E),
+    tertiary = WarmPaperPalette.warningTerracotta,
+    onTertiary = Color(0xFFFFFEFA),
+    background = WarmPaperPalette.canvasBackground,
+    onBackground = WarmPaperPalette.inkMain,
+    surface = WarmPaperPalette.surfaceElevated,
+    onSurface = WarmPaperPalette.inkMain,
+    surfaceVariant = Color(0xFFF0ECE2),
+    onSurfaceVariant = WarmPaperPalette.inkSecondary,
+    outline = Color(0xFFCFC8B8),
+    outlineVariant = WarmPaperPalette.divider,
+    error = WarmPaperPalette.warningTerracotta,
+    onError = Color(0xFFFFFEFA),
 )
 
-private val DarkColors = darkColorScheme(
-    primary = IndigoSoft,
-    onPrimary = Color(0xFF111827),
-    primaryContainer = Color(0xFF312E81),
-    onPrimaryContainer = Color(0xFFE0E7FF),
-    secondary = EmeraldAccent,
-    onSecondary = Color(0xFF052E16),
-    secondaryContainer = Color(0xFF064E3B),
-    onSecondaryContainer = Color(0xFFA7F3D0),
-    background = Color(0xFF0B0F17),
-    onBackground = Color(0xFFF1F5F9),
-    surface = Color(0xFF111827),
-    onSurface = Color(0xFFF1F5F9),
-    surfaceVariant = Color(0xFF1E293B),
-    onSurfaceVariant = Color(0xFF94A3B8),
-    outline = Color(0xFF334155),
-    outlineVariant = Color(0xFF1F2A3C),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF450A0A),
+private val MatteSlateColors = darkColorScheme(
+    primary = MatteSlatePalette.accentBlue,
+    onPrimary = Color(0xFF1E262A),
+    primaryContainer = Color(0xFF354550),
+    onPrimaryContainer = Color(0xFFE8E5DC),
+    secondary = MatteSlatePalette.successGreen,
+    onSecondary = Color(0xFF1F2B23),
+    secondaryContainer = Color(0xFF334238),
+    onSecondaryContainer = Color(0xFFE8E5DC),
+    tertiary = MatteSlatePalette.warningTerracotta,
+    onTertiary = Color(0xFF242B2E),
+    background = MatteSlatePalette.canvasBackground,
+    onBackground = MatteSlatePalette.inkMain,
+    surface = MatteSlatePalette.surfaceElevated,
+    onSurface = MatteSlatePalette.inkMain,
+    surfaceVariant = Color(0xFF374247),
+    onSurfaceVariant = MatteSlatePalette.inkSecondary,
+    outline = Color(0xFF525F66),
+    outlineVariant = MatteSlatePalette.divider,
+    error = MatteSlatePalette.warningTerracotta,
+    onError = Color(0xFF242B2E),
 )
 
 private val AppTypography = Typography(
     titleMedium = TextStyle(
+        fontFamily = UiFontFamily,
         fontSize = 15.sp,
         lineHeight = 20.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         letterSpacing = (-0.1).sp,
     ),
     titleSmall = TextStyle(
+        fontFamily = UiFontFamily,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
     ),
     bodyMedium = TextStyle(
+        fontFamily = UiFontFamily,
         fontSize = 13.5.sp,
         lineHeight = 19.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodySmall = TextStyle(
+        fontFamily = UiFontFamily,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Normal,
     ),
     labelMedium = TextStyle(
+        fontFamily = UiFontFamily,
         fontSize = 11.5.sp,
-        lineHeight = 14.sp,
-        fontWeight = FontWeight.Medium,
+        lineHeight = 15.sp,
+        fontWeight = FontWeight.Normal,
     ),
     labelSmall = TextStyle(
+        fontFamily = UiFontFamily,
         fontSize = 10.5.sp,
-        lineHeight = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.2.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.15.sp,
     ),
 )
 
@@ -99,9 +103,13 @@ fun LiveBoardTheme(
     darkTheme: Boolean,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = AppTypography,
-        content = content,
-    )
+    val palette = if (darkTheme) MatteSlatePalette else WarmPaperPalette
+    val colorScheme = if (darkTheme) MatteSlateColors else WarmPaperColors
+    CompositionLocalProvider(LocalBoardPalette provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            content = content,
+        )
+    }
 }

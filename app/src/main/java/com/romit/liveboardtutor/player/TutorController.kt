@@ -30,7 +30,32 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Immutable master clock anchor read directly from WhiteboardCanvas's withFrameNanos loop.
+ * Keeps pen strokes silky smooth between MediaPlayer.currentPosition polls without drifting
+ * or triggering Compose recompositions on every frame.
+ */
+data class PlaybackClockAnchor(
+    val basePositionMs: Long = 0L,
+    val anchorNanos: Long = 0L,
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val isPlaying: Boolean = false,
+    val isDwelling: Boolean = false,
+    val revision: Int = 0,
+) {
+    fun sampleAtNanos(nowNanos: Long): Long {
+        val safeDuration = durationMs.coerceAtLeast(0L)
+        if (isDwelling) return safeDuration
+        if (!isPlaying) return basePositionMs.coerceIn(0L, safeDuration)
+        val deltaMs = ((nowNanos - anchorNanos) / 1_000_000.0)
+            .coerceIn(0.0, 220.0) * playbackSpeed.toDouble()
+        return (basePositionMs + deltaMs).toLong().coerceIn(0L, safeDuration)
+    }
+}
 
 class TutorController(
     context: Context,
@@ -42,17 +67,25 @@ class TutorController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val eventSeq = AtomicLong(0L)
+    private val clockRevisionCounter = AtomicInteger(0)
 
     private val _uiState = MutableStateFlow(
         TutorUiState(playbackSpeed = preferences.playbackSpeed)
     )
     val uiState: StateFlow<TutorUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    var clockAnchor: PlaybackClockAnchor = PlaybackClockAnchor()
+        private set
+
     private var mediaPlayer: MediaPlayer? = null
     private var preparedAudioFile: String? = null
     private var tickerJob: Job? = null
+    private var dwellJob: Job? = null
+    private var isDwelling: Boolean = false
     private var virtualElapsedMs: Double = 0.0
     private var lastTickUptimeMs: Long = 0L
+    private var lastUiEmitUptimeMs: Long = 0L
     private var audioFocusRequest: AudioFocusRequest? = null
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -131,6 +164,9 @@ class TutorController(
                 } else {
                     current.currentStepIndex.coerceAtMost(updatedLesson.steps.lastIndex.coerceAtLeast(0))
                 }
+                if (isDwelling && adjustedIndex != current.currentStepIndex) {
+                    cancelDwell()
+                }
                 val step = updatedLesson.steps.getOrNull(adjustedIndex)
                 val visible = if (step != null) {
                     computeVisibleElementIds(
@@ -140,6 +176,7 @@ class TutorController(
                         current.currentPositionMs,
                         current.durationMs,
                         current.isPlaying,
+                        isDwelling,
                     )
                 } else {
                     emptyList()
@@ -147,6 +184,7 @@ class TutorController(
                 _uiState.value = current.copy(
                     lesson = updatedLesson,
                     currentStepIndex = adjustedIndex,
+                    isDwelling = isDwelling,
                     visibleElementIds = visible,
                     bridgeEventMessage = eventMessage,
                     bridgeEventSeq = if (eventMessage != null) eventSeq.incrementAndGet() else current.bridgeEventSeq,
@@ -204,8 +242,17 @@ class TutorController(
             if (state.currentStepIndex < lesson.steps.lastIndex) {
                 prepareAndStartStep(state.currentStepIndex + 1, autoPlay = state.isPlaying, notice = null)
             } else {
+                cancelDwell()
                 pauseInternal(notice = null)
-                updateProgressState(1f, state.durationMs, isPlaying = false)
+                val rev = clockRevisionCounter.incrementAndGet()
+                publishClockAnchor(
+                    basePositionMs = state.durationMs,
+                    durationMs = state.durationMs,
+                    isPlaying = false,
+                    isDwellingNow = false,
+                    revision = rev,
+                )
+                updateProgressState(1f, state.durationMs, isPlaying = false, isDwellingNow = false, revision = rev)
             }
         }
     }
@@ -227,16 +274,40 @@ class TutorController(
     fun seekTo(fraction: Float) {
         runOnMainSync {
             val state = _uiState.value
+            val wasDwelling = isDwelling
+            cancelDwell()
+
             val clamped = fraction.coerceIn(0f, 1f)
             val duration = state.durationMs.coerceAtLeast(1L)
             val targetMs = (clamped * duration).toLong()
             virtualElapsedMs = targetMs.toDouble()
-            if (state.usingAudioFile) {
-                mediaPlayer?.let { mp ->
-                    runCatching { mp.seekTo((clamped * mp.duration.coerceAtLeast(1)).toInt()) }
+            lastTickUptimeMs = SystemClock.elapsedRealtime()
+
+            val mp = mediaPlayer
+            if (state.usingAudioFile && mp != null) {
+                val mpDuration = runCatching { mp.duration }.getOrDefault(duration.toInt()).coerceAtLeast(1)
+                runCatching { mp.seekTo((clamped * mpDuration).toInt()) }
+                // If the user scrubbed backward while playing during post-step dwell, restart audio cleanly
+                if (wasDwelling && state.isPlaying && clamped < 0.995f) {
+                    requestAudioFocus()
+                    applyMediaPlayerSpeed(mp, state.playbackSpeed)
+                    runCatching { mp.start() }
                 }
             }
-            updateProgressState(clamped, targetMs, isPlaying = state.isPlaying)
+
+            val rev = clockRevisionCounter.incrementAndGet()
+            publishClockAnchor(
+                basePositionMs = targetMs,
+                durationMs = duration,
+                isPlaying = state.isPlaying,
+                isDwellingNow = false,
+                revision = rev,
+            )
+            updateProgressState(clamped, targetMs, isPlaying = state.isPlaying, isDwellingNow = false, revision = rev)
+
+            if (wasDwelling && state.isPlaying && clamped < 0.995f) {
+                startTicker()
+            }
         }
     }
 
@@ -247,12 +318,23 @@ class TutorController(
             val currentIdx = steps.indexOfFirst { kotlin.math.abs(it - _uiState.value.playbackSpeed) < 0.05f }
             newSpeed = steps[(currentIdx + 1) % steps.size]
             preferences.playbackSpeed = newSpeed
+            val state = _uiState.value
+            val sampledNow = clockAnchor.sampleAtNanos(System.nanoTime())
             mediaPlayer?.let { mp ->
-                if (_uiState.value.isPlaying) {
+                if (state.isPlaying && !isDwelling) {
                     applyMediaPlayerSpeed(mp, newSpeed)
                 }
             }
-            _uiState.value = _uiState.value.copy(playbackSpeed = newSpeed)
+            val rev = clockRevisionCounter.incrementAndGet()
+            publishClockAnchor(
+                basePositionMs = sampledNow,
+                durationMs = state.durationMs,
+                isPlaying = state.isPlaying,
+                isDwellingNow = isDwelling,
+                playbackSpeed = newSpeed,
+                revision = rev,
+            )
+            _uiState.value = state.copy(playbackSpeed = newSpeed, clockRevision = rev)
         }
         return newSpeed
     }
@@ -260,6 +342,7 @@ class TutorController(
     fun release() {
         runOnMainSync {
             stopTicker()
+            cancelDwell()
             releaseMediaPlayer()
             abandonAudioFocus()
         }
@@ -271,14 +354,24 @@ class TutorController(
         autoPlay: Boolean,
         eventMessage: String?,
     ) {
+        cancelDwell()
         preferences.lastLessonId = lesson.lessonId
         val safeStep = if (lesson.steps.isEmpty()) 0 else startStepIndex.coerceIn(0, lesson.steps.lastIndex)
+        val rev = clockRevisionCounter.incrementAndGet()
+        publishClockAnchor(
+            basePositionMs = 0L,
+            durationMs = 0L,
+            isPlaying = false,
+            isDwellingNow = false,
+            revision = rev,
+        )
         _uiState.value = TutorUiState(
             lesson = lesson,
             currentStepIndex = safeStep,
             playbackSpeed = preferences.playbackSpeed,
             bridgeEventMessage = eventMessage,
             bridgeEventSeq = if (eventMessage != null) eventSeq.incrementAndGet() else _uiState.value.bridgeEventSeq,
+            clockRevision = rev,
         )
         if (lesson.steps.isEmpty()) {
             stopTicker()
@@ -294,8 +387,10 @@ class TutorController(
         val step = lesson.steps.getOrNull(stepIndex) ?: return
 
         stopTicker()
+        cancelDwell()
         releaseMediaPlayer()
         virtualElapsedMs = 0.0
+        lastUiEmitUptimeMs = 0L
 
         val audioFile: File? = repository.resolveMediaFile(lesson.lessonId, step.audioFile)
         val estimatedDuration = estimateDurationMs(step)
@@ -310,7 +405,7 @@ class TutorController(
                 mediaPlayer = mp
                 preparedAudioFile = audioFile.absolutePath
                 usingAudio = true
-                actualDuration = mp.duration.toLong().coerceAtLeast(1000L)
+                actualDuration = runCatching { mp.duration.toLong() }.getOrDefault(estimatedDuration).coerceAtLeast(1000L)
             } else {
                 audioNote = "Audio unreadable · timed playback"
             }
@@ -318,7 +413,18 @@ class TutorController(
             audioNote = "Timed mode · awaiting ${step.audioFile}"
         }
 
-        val initialVisible = computeVisibleElementIds(lesson, stepIndex, step, 0L, actualDuration, autoPlay)
+        val initialVisible = computeVisibleElementIds(
+            lesson, stepIndex, step, 0L, actualDuration, autoPlay, isDwellingNow = false
+        )
+        val rev = clockRevisionCounter.incrementAndGet()
+        publishClockAnchor(
+            basePositionMs = 0L,
+            durationMs = actualDuration,
+            isPlaying = autoPlay,
+            isDwellingNow = false,
+            playbackSpeed = state.playbackSpeed,
+            revision = rev,
+        )
         _uiState.value = state.copy(
             lesson = lesson,
             currentStepIndex = stepIndex,
@@ -326,11 +432,13 @@ class TutorController(
             currentPositionMs = 0L,
             durationMs = actualDuration,
             isPlaying = autoPlay,
+            isDwelling = false,
             usingAudioFile = usingAudio,
             audioNote = audioNote,
             visibleElementIds = initialVisible,
             bridgeEventMessage = notice,
             bridgeEventSeq = if (notice != null) eventSeq.incrementAndGet() else state.bridgeEventSeq,
+            clockRevision = rev,
         )
 
         if (autoPlay) {
@@ -349,14 +457,46 @@ class TutorController(
     }
 
     private fun pauseInternal(notice: String?) {
+        val state = _uiState.value
+        val wasDwelling = isDwelling
+        val exactPosMs = when {
+            wasDwelling -> state.durationMs
+            state.usingAudioFile && mediaPlayer != null -> {
+                runCatching { mediaPlayer?.currentPosition?.toLong() }.getOrNull()
+                    ?.coerceIn(0L, state.durationMs.coerceAtLeast(1L))
+                    ?: clockAnchor.sampleAtNanos(System.nanoTime())
+            }
+            else -> clockAnchor.sampleAtNanos(System.nanoTime())
+        }
+        val exactFrac = if (state.durationMs > 0L) {
+            (exactPosMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            state.stepProgress
+        }
+
         stopTicker()
+        // Cancel pending dwell timer cleanly while keeping the completed board visible
+        dwellJob?.cancel()
+        dwellJob = null
+
         mediaPlayer?.let { mp ->
             if (runCatching { mp.isPlaying }.getOrDefault(false)) {
                 runCatching { mp.pause() }
             }
         }
         abandonAudioFocus()
-        val state = _uiState.value
+
+        virtualElapsedMs = exactPosMs.toDouble()
+        val rev = clockRevisionCounter.incrementAndGet()
+        publishClockAnchor(
+            basePositionMs = exactPosMs,
+            durationMs = state.durationMs,
+            isPlaying = false,
+            isDwellingNow = wasDwelling,
+            playbackSpeed = state.playbackSpeed,
+            revision = rev,
+        )
+
         val lesson = state.lesson
         val step = state.currentStep
         val visible = if (lesson != null && step != null) {
@@ -364,18 +504,23 @@ class TutorController(
                 lesson,
                 state.currentStepIndex,
                 step,
-                state.currentPositionMs,
+                exactPosMs,
                 state.durationMs,
                 isPlaying = false,
+                isDwellingNow = wasDwelling,
             )
         } else {
             emptyList()
         }
         _uiState.value = state.copy(
+            stepProgress = exactFrac,
+            currentPositionMs = exactPosMs,
             isPlaying = false,
+            isDwelling = wasDwelling,
             visibleElementIds = visible,
             bridgeEventMessage = notice,
             bridgeEventSeq = if (notice != null) eventSeq.incrementAndGet() else state.bridgeEventSeq,
+            clockRevision = rev,
         )
     }
 
@@ -384,8 +529,8 @@ class TutorController(
         val lesson = state.lesson ?: return
         if (lesson.steps.isEmpty()) return
 
-        // If at the very end of the final step, replay from step 0; if at end of current step, replay step
-        if (state.stepProgress >= 0.999f) {
+        // If at the end of a step (or paused during dwell), advance to next step or replay lesson
+        if (state.stepProgress >= 0.999f || isDwelling) {
             if (state.currentStepIndex >= lesson.steps.lastIndex) {
                 prepareAndStartStep(0, autoPlay = true, notice = notice)
             } else {
@@ -402,12 +547,24 @@ class TutorController(
             state.currentPositionMs,
             state.durationMs,
             isPlaying = true,
+            isDwellingNow = false,
+        )
+        val rev = clockRevisionCounter.incrementAndGet()
+        publishClockAnchor(
+            basePositionMs = state.currentPositionMs,
+            durationMs = state.durationMs,
+            isPlaying = true,
+            isDwellingNow = false,
+            playbackSpeed = state.playbackSpeed,
+            revision = rev,
         )
         _uiState.value = state.copy(
             isPlaying = true,
+            isDwelling = false,
             visibleElementIds = visible,
             bridgeEventMessage = notice,
             bridgeEventSeq = if (notice != null) eventSeq.incrementAndGet() else state.bridgeEventSeq,
+            clockRevision = rev,
         )
 
         if (state.usingAudioFile && mediaPlayer != null) {
@@ -425,14 +582,27 @@ class TutorController(
 
     private fun switchToTimedFallback(durationMs: Long, stepIndex: Int, notice: String) {
         releaseMediaPlayer()
+        cancelDwell()
         val state = _uiState.value
         val progress = state.stepProgress.coerceIn(0f, 1f)
         virtualElapsedMs = (progress * durationMs).toDouble()
+        val posMs = virtualElapsedMs.toLong().coerceIn(0L, durationMs.coerceAtLeast(1L))
+        val rev = clockRevisionCounter.incrementAndGet()
+        publishClockAnchor(
+            basePositionMs = posMs,
+            durationMs = durationMs,
+            isPlaying = true,
+            isDwellingNow = false,
+            playbackSpeed = state.playbackSpeed,
+            revision = rev,
+        )
         _uiState.value = state.copy(
             currentStepIndex = stepIndex,
             usingAudioFile = false,
             audioNote = notice,
             isPlaying = true,
+            isDwelling = false,
+            clockRevision = rev,
         )
         startTicker()
     }
@@ -440,62 +610,162 @@ class TutorController(
     private fun startTicker() {
         stopTicker()
         lastTickUptimeMs = SystemClock.elapsedRealtime()
+        lastUiEmitUptimeMs = 0L
         tickerJob = scope.launch {
             while (isActive) {
                 val state = _uiState.value
-                if (!state.isPlaying) break
+                if (!state.isPlaying || isDwelling) break
                 val lesson = state.lesson ?: break
                 val step = state.currentStep ?: break
 
+                val nowUptime = SystemClock.elapsedRealtime()
+                val nowNanos = System.nanoTime()
                 val mp = mediaPlayer
+
                 if (state.usingAudioFile && mp != null) {
-                    val duration = mp.duration.coerceAtLeast(1)
-                    val pos = runCatching { mp.currentPosition }.getOrDefault(0).coerceIn(0, duration)
-                    val frac = (pos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                    updateProgressState(frac, pos.toLong(), isPlaying = true)
+                    val duration = state.durationMs.coerceAtLeast(1L)
+                    val mpPos = runCatching { mp.currentPosition.toLong() }.getOrNull()
+                    if (mpPos != null) {
+                        val clampedPos = mpPos.coerceIn(0L, duration)
+                        val displayed = clockAnchor.sampleAtNanos(nowNanos)
+                        // Avoid tiny backward jitter between coarse MediaPlayer.currentPosition polls
+                        val smoothedBase = if (clampedPos < displayed && (displayed - clampedPos) < 65L) {
+                            displayed
+                        } else {
+                            clampedPos
+                        }
+                        clockAnchor = PlaybackClockAnchor(
+                            basePositionMs = smoothedBase,
+                            anchorNanos = nowNanos,
+                            durationMs = duration,
+                            playbackSpeed = state.playbackSpeed,
+                            isPlaying = true,
+                            isDwelling = false,
+                            revision = clockAnchor.revision,
+                        )
+                        val frac = (smoothedBase.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                        if (nowUptime - lastUiEmitUptimeMs >= UI_EMIT_INTERVAL_MS) {
+                            lastUiEmitUptimeMs = nowUptime
+                            updateProgressState(frac, smoothedBase, isPlaying = true, isDwellingNow = false)
+                        }
+                    }
                 } else {
-                    val now = SystemClock.elapsedRealtime()
-                    val deltaMs = (now - lastTickUptimeMs).coerceIn(0L, 120L)
-                    lastTickUptimeMs = now
+                    val deltaMs = (nowUptime - lastTickUptimeMs).coerceIn(0L, 120L)
+                    lastTickUptimeMs = nowUptime
                     virtualElapsedMs += deltaMs * state.playbackSpeed.toDouble()
-                    val duration = state.durationMs.coerceAtLeast(1L).toDouble()
-                    val posMs = virtualElapsedMs.toLong().coerceIn(0L, state.durationMs.coerceAtLeast(1L))
-                    val frac = (virtualElapsedMs / duration).toFloat().coerceIn(0f, 1f)
+                    val durationLong = state.durationMs.coerceAtLeast(1L)
+                    val posMs = virtualElapsedMs.toLong().coerceIn(0L, durationLong)
+                    val frac = (virtualElapsedMs / durationLong.toDouble()).toFloat().coerceIn(0f, 1f)
                     if (frac >= 1f) {
                         onStepCompleted(state.currentStepIndex, lesson, step)
                         break
                     } else {
-                        updateProgressState(frac, posMs, isPlaying = true)
+                        clockAnchor = PlaybackClockAnchor(
+                            basePositionMs = posMs,
+                            anchorNanos = nowNanos,
+                            durationMs = durationLong,
+                            playbackSpeed = state.playbackSpeed,
+                            isPlaying = true,
+                            isDwelling = false,
+                            revision = clockAnchor.revision,
+                        )
+                        if (nowUptime - lastUiEmitUptimeMs >= UI_EMIT_INTERVAL_MS) {
+                            lastUiEmitUptimeMs = nowUptime
+                            updateProgressState(frac, posMs, isPlaying = true, isDwellingNow = false)
+                        }
                     }
                 }
-                delay(16L)
+                delay(20L)
             }
         }
     }
 
-    private fun onStepCompleted(completedStepIndex: Int, lesson: Lesson, @Suppress("UNUSED_PARAMETER") step: LessonStep) {
+    private fun onStepCompleted(completedStepIndex: Int, lesson: Lesson, step: LessonStep) {
+        val current = _uiState.value
+        if (current.currentStepIndex != completedStepIndex ||
+            current.lesson?.lessonId != lesson.lessonId ||
+            isDwelling
+        ) {
+            return
+        }
         stopTicker()
+
+        val durationMs = current.durationMs
         if (completedStepIndex < lesson.steps.lastIndex) {
-            prepareAndStartStep(completedStepIndex + 1, autoPlay = true, notice = null)
+            val dwellMs = step.dwellMs.coerceAtLeast(0L)
+            if (dwellMs == 0L) {
+                prepareAndStartStep(completedStepIndex + 1, autoPlay = true, notice = null)
+                return
+            }
+            // Hold the finished board cleanly visible for dwellMs before auto-advancing
+            isDwelling = true
+            val rev = clockRevisionCounter.incrementAndGet()
+            publishClockAnchor(
+                basePositionMs = durationMs,
+                durationMs = durationMs,
+                isPlaying = true,
+                isDwellingNow = true,
+                playbackSpeed = current.playbackSpeed,
+                revision = rev,
+            )
+            updateProgressState(1f, durationMs, isPlaying = true, isDwellingNow = true, revision = rev)
+
+            dwellJob?.cancel()
+            dwellJob = scope.launch {
+                delay(dwellMs)
+                val latest = _uiState.value
+                if (!isActive || !isDwelling || !latest.isPlaying) return@launch
+                if (latest.currentStepIndex != completedStepIndex || latest.lesson?.lessonId != lesson.lessonId) {
+                    return@launch
+                }
+                isDwelling = false
+                prepareAndStartStep(completedStepIndex + 1, autoPlay = true, notice = null)
+            }
         } else {
             abandonAudioFocus()
-            updateProgressState(1f, _uiState.value.durationMs, isPlaying = false)
+            isDwelling = false
+            val rev = clockRevisionCounter.incrementAndGet()
+            publishClockAnchor(
+                basePositionMs = durationMs,
+                durationMs = durationMs,
+                isPlaying = false,
+                isDwellingNow = false,
+                playbackSpeed = current.playbackSpeed,
+                revision = rev,
+            )
+            updateProgressState(1f, durationMs, isPlaying = false, isDwellingNow = false, revision = rev)
         }
     }
 
-    private fun updateProgressState(progress: Float, positionMs: Long, isPlaying: Boolean) {
+    private fun updateProgressState(
+        progress: Float,
+        positionMs: Long,
+        isPlaying: Boolean,
+        isDwellingNow: Boolean,
+        revision: Int = _uiState.value.clockRevision,
+    ) {
         val state = _uiState.value
         val lesson = state.lesson
         val step = state.currentStep
         val visible = if (lesson != null && step != null) {
-            computeVisibleElementIds(lesson, state.currentStepIndex, step, positionMs, state.durationMs, isPlaying)
+            computeVisibleElementIds(
+                lesson,
+                state.currentStepIndex,
+                step,
+                positionMs,
+                state.durationMs,
+                isPlaying,
+                isDwellingNow,
+            )
         } else {
             emptyList()
         }
         if (state.stepProgress == progress &&
             state.currentPositionMs == positionMs &&
             state.isPlaying == isPlaying &&
-            state.visibleElementIds == visible
+            state.isDwelling == isDwellingNow &&
+            state.visibleElementIds == visible &&
+            state.clockRevision == revision
         ) {
             return
         }
@@ -503,7 +773,28 @@ class TutorController(
             stepProgress = progress,
             currentPositionMs = positionMs,
             isPlaying = isPlaying,
+            isDwelling = isDwellingNow,
             visibleElementIds = visible,
+            clockRevision = revision,
+        )
+    }
+
+    private fun publishClockAnchor(
+        basePositionMs: Long,
+        durationMs: Long,
+        isPlaying: Boolean,
+        isDwellingNow: Boolean,
+        playbackSpeed: Float = _uiState.value.playbackSpeed,
+        revision: Int = clockAnchor.revision,
+    ) {
+        clockAnchor = PlaybackClockAnchor(
+            basePositionMs = basePositionMs,
+            anchorNanos = System.nanoTime(),
+            durationMs = durationMs,
+            playbackSpeed = playbackSpeed,
+            isPlaying = isPlaying,
+            isDwelling = isDwellingNow,
+            revision = revision,
         )
     }
 
@@ -514,10 +805,11 @@ class TutorController(
         positionMs: Long,
         durationMs: Long,
         isPlaying: Boolean,
+        isDwellingNow: Boolean,
     ): List<String> {
         val previous = collectPreviousStepElements(lesson.steps, stepIndex).map { it.id }
         val current = step.elements
-            .filter { isElementVisibleAt(positionMs, durationMs, isPlaying, it, step) }
+            .filter { isElementVisibleAt(positionMs, durationMs, isPlaying, it, step, isDwellingNow) }
             .map { it.id }
         return previous + current
     }
@@ -535,22 +827,42 @@ class TutorController(
                 setDataSource(file.absolutePath)
                 prepare()
                 setOnCompletionListener {
-                    val currentState = _uiState.value
-                    if (currentState.currentStepIndex == stepIndex && currentState.lesson?.lessonId == lesson.lessonId) {
-                        val currentStep = currentState.currentStep
-                        if (currentStep != null) {
-                            onStepCompleted(stepIndex, lesson, currentStep)
+                    val completeAction = {
+                        val currentState = _uiState.value
+                        if (currentState.currentStepIndex == stepIndex &&
+                            currentState.lesson?.lessonId == lesson.lessonId &&
+                            currentState.isPlaying &&
+                            !isDwelling
+                        ) {
+                            currentState.currentStep?.let { currentStep ->
+                                onStepCompleted(stepIndex, lesson, currentStep)
+                            }
                         }
+                    }
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        completeAction()
+                    } else {
+                        mainHandler.post(completeAction)
                     }
                 }
                 setOnErrorListener { _, _, _ ->
-                    val currentState = _uiState.value
-                    if (currentState.isPlaying) {
-                        switchToTimedFallback(
-                            currentState.durationMs.coerceAtLeast(3500L),
-                            stepIndex,
-                            notice = "Audio error · timed playback",
-                        )
+                    val errorAction = {
+                        val currentState = _uiState.value
+                        if (currentState.isPlaying &&
+                            currentState.currentStepIndex == stepIndex &&
+                            currentState.lesson?.lessonId == lesson.lessonId
+                        ) {
+                            switchToTimedFallback(
+                                currentState.durationMs.coerceAtLeast(3500L),
+                                stepIndex,
+                                notice = "Audio error · timed playback",
+                            )
+                        }
+                    }
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        errorAction()
+                    } else {
+                        mainHandler.post(errorAction)
                     }
                     true
                 }
@@ -580,6 +892,12 @@ class TutorController(
     private fun stopTicker() {
         tickerJob?.cancel()
         tickerJob = null
+    }
+
+    private fun cancelDwell() {
+        dwellJob?.cancel()
+        dwellJob = null
+        isDwelling = false
     }
 
     private fun requestAudioFocus() {
@@ -628,5 +946,9 @@ class TutorController(
             }
         }
         latch.await(1500L, TimeUnit.MILLISECONDS)
+    }
+
+    companion object {
+        private const val UI_EMIT_INTERVAL_MS = 40L
     }
 }

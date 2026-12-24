@@ -26,8 +26,16 @@ class LessonRepository(private val context: Context) {
             saveLesson(demo)
             return demo
         }
-        return loadLesson(DemoLessons.PHOTOSYNTHESIS_ID)
-            ?: LessonParser.parseLesson(DemoLessons.PHOTOSYNTHESIS_JSON).also { saveLesson(it) }
+        val existingJson = runCatching { JSONObject(demoFile.readText(Charsets.UTF_8)) }.getOrNull()
+        val storedVersion = existingJson?.optInt("demoVersion", 1) ?: 0
+        val existing = loadLesson(DemoLessons.PHOTOSYNTHESIS_ID)
+        val hasInsertedDoubt = existing?.steps?.any { it.isDoubt } == true
+        if (existing == null || (storedVersion < DemoLessons.PHOTOSYNTHESIS_VERSION && !hasInsertedDoubt)) {
+            val refreshed = LessonParser.parseLesson(DemoLessons.PHOTOSYNTHESIS_JSON)
+            saveLesson(refreshed)
+            return refreshed
+        }
+        return existing
     }
 
     fun resetDemoLesson(): Lesson {

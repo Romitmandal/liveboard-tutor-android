@@ -45,6 +45,12 @@ data class TimedWord(
 )
 
 @Immutable
+data class SpeechAnchor(
+    val startWord: String? = null,
+    val endWord: String? = null,
+)
+
+@Immutable
 data class BoardElement(
     val id: String,
     val type: ElementType,
@@ -57,7 +63,7 @@ data class BoardElement(
     val x2: Float = 0f,
     val y2: Float = 0f,
     val text: String? = null,
-    val colorHex: String = "#4F46E5",
+    val colorHex: String = "#2F5D8C",
     val fillColorHex: String? = null,
     val strokeWidth: Float = 3.2f,
     val fontSizeSp: Float? = null,
@@ -70,6 +76,7 @@ data class BoardElement(
     val startMs: Long? = null,
     val endMs: Long? = null,
     val triggerWord: String? = null,
+    val speechAnchor: SpeechAnchor? = null,
 )
 
 @Immutable
@@ -79,6 +86,7 @@ data class LessonStep(
     val narration: String,
     val audioFile: String? = null,
     val durationMs: Long? = null,
+    val dwellMs: Long = DEFAULT_DWELL_MS,
     val clearPrevious: Boolean = false,
     val isDoubt: Boolean = false,
     val words: List<TimedWord> = emptyList(),
@@ -147,12 +155,14 @@ data class TutorUiState(
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val isPlaying: Boolean = false,
+    val isDwelling: Boolean = false,
     val usingAudioFile: Boolean = false,
     val audioNote: String? = null,
     val playbackSpeed: Float = 1.0f,
     val visibleElementIds: List<String> = emptyList(),
     val bridgeEventMessage: String? = null,
     val bridgeEventSeq: Long = 0L,
+    val clockRevision: Int = 0,
 ) {
     val currentStep: LessonStep?
         get() = lesson?.steps?.getOrNull(currentStepIndex)
@@ -168,35 +178,15 @@ data class TutorUiState(
         }
 }
 
-const val ELEMENT_SNAP_DURATION_MS = 320L
-
-private val WORD_PUNCTUATION_REGEX = Regex("[^a-zA-Z0-9\\u0900-\\u097F]+")
-
-private fun normalizeWordToken(raw: String): String =
-    raw.trim().lowercase().replace(WORD_PUNCTUATION_REGEX, "")
-
 /**
- * Resolves an element's entry timestamp in milliseconds using:
- * 1) Explicit element.startMs
- * 2) Matched element.triggerWord inside step.words
- * 3) Fallback element.startFrac * durationMs
+ * Resolves an element's entry timestamp in milliseconds using ElementPacing
+ * (explicit startMs -> speechAnchor.startWord / triggerWord with ~150ms lead-in -> startFrac).
  */
 fun resolveElementStartMs(
     element: BoardElement,
     step: LessonStep,
     durationMs: Long,
-): Long {
-    element.startMs?.let { if (it >= 0L) return it }
-    val targetWord = element.triggerWord?.let { normalizeWordToken(it) }.orEmpty()
-    if (targetWord.isNotEmpty() && step.words.isNotEmpty()) {
-        val exactMatch = step.words.firstOrNull { normalizeWordToken(it.w) == targetWord }
-        if (exactMatch != null) return exactMatch.startMs
-        val partialMatch = step.words.firstOrNull { normalizeWordToken(it.w).contains(targetWord) }
-        if (partialMatch != null) return partialMatch.startMs
-    }
-    val safeDuration = durationMs.coerceAtLeast(1L)
-    return (element.startFrac.coerceIn(0f, 1f) * safeDuration).toLong()
-}
+): Long = ElementPacing.resolveStartMs(element, step, durationMs)
 
 fun isElementVisibleAt(
     currentPositionMs: Long,
@@ -204,27 +194,12 @@ fun isElementVisibleAt(
     isPlaying: Boolean,
     element: BoardElement,
     step: LessonStep,
+    isDwelling: Boolean = false,
 ): Boolean {
-    if (durationMs > 0L && currentPositionMs >= durationMs) return true
+    if (isDwelling || (durationMs > 0L && currentPositionMs >= durationMs)) return true
     if (currentPositionMs <= 0L && !isPlaying) return false
-    val startMs = resolveElementStartMs(element, step, durationMs)
+    val startMs = ElementPacing.resolveStartMs(element, step, durationMs)
     return currentPositionMs >= startMs && (isPlaying || currentPositionMs > 0L)
-}
-
-/**
- * Crisp 320 ms ease-out snap-in reveal once the element's trigger timestamp is reached.
- * After 320 ms, the element stays fully drawn (1.0f) and sharp.
- */
-fun elementRevealFraction(
-    currentPositionMs: Long,
-    durationMs: Long,
-    element: BoardElement,
-    step: LessonStep,
-): Float {
-    val startMs = resolveElementStartMs(element, step, durationMs)
-    if (currentPositionMs < startMs) return 0f
-    val elapsedMs = (currentPositionMs - startMs).coerceAtLeast(0L)
-    return (elapsedMs.toFloat() / ELEMENT_SNAP_DURATION_MS.toFloat()).coerceIn(0f, 1f)
 }
 
 fun collectPreviousStepElements(steps: List<LessonStep>, currentStepIndex: Int): List<BoardElement> {

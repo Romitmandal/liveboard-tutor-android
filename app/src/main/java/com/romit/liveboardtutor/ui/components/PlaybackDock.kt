@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.romit.liveboardtutor.data.TimedWord
 import com.romit.liveboardtutor.data.TutorUiState
 import com.romit.liveboardtutor.ui.AppIcons
-import com.romit.liveboardtutor.ui.theme.AmberWarn
+import com.romit.liveboardtutor.ui.theme.LocalBoardPalette
 
 @Composable
 fun PlaybackDock(
@@ -65,6 +65,7 @@ fun PlaybackDock(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalBoardPalette.current
     val steps = uiState.lesson?.steps.orEmpty()
     val currentStep = uiState.currentStep
     var showFullNarration by remember { mutableStateOf(false) }
@@ -111,22 +112,22 @@ fun PlaybackDock(
                         val isDoubt = step.isDoubt
 
                         val bgColor = when {
-                            isDoubt && isActive -> AmberWarn
-                            isDoubt && isDone -> AmberWarn.copy(alpha = 0.22f)
-                            isDoubt -> AmberWarn.copy(alpha = 0.14f)
+                            isDoubt && isActive -> palette.doubtActiveBg
+                            isDoubt && isDone -> palette.doubtChipBg
+                            isDoubt -> palette.doubtChipBg
                             isActive -> colorScheme.primary
                             isDone -> colorScheme.secondaryContainer
                             else -> colorScheme.surfaceVariant.copy(alpha = 0.65f)
                         }
                         val textColor = when {
-                            isDoubt && isActive -> Color(0xFF1F1300)
+                            isDoubt && isActive -> palette.doubtActiveText
                             isDoubt -> colorScheme.onSurface
                             isActive -> colorScheme.onPrimary
                             isDone -> colorScheme.onSecondaryContainer
                             else -> colorScheme.onSurfaceVariant
                         }
                         val borderColor = when {
-                            isDoubt -> AmberWarn.copy(alpha = if (isActive) 1f else 0.72f)
+                            isDoubt -> palette.doubtChipBorder
                             isActive -> colorScheme.primary
                             else -> colorScheme.outlineVariant
                         }
@@ -169,10 +170,10 @@ fun PlaybackDock(
                         words = currentStep.words,
                         positionMs = uiState.currentPositionMs,
                         chunkSize = karaokeChunkSize,
-                        activeColor = colorScheme.primary,
-                        activeBg = colorScheme.primary.copy(alpha = 0.14f),
-                        spokenColor = colorScheme.onSurface.copy(alpha = 0.72f),
-                        upcomingColor = colorScheme.onSurfaceVariant.copy(alpha = 0.56f),
+                        activeColor = colorScheme.onSurface,
+                        activeBg = palette.highlighter.copy(alpha = palette.highlighterAlpha),
+                        spokenColor = colorScheme.onSurface.copy(alpha = 0.78f),
+                        upcomingColor = colorScheme.onSurfaceVariant.copy(alpha = 0.64f),
                     )
                 } else {
                     null
@@ -374,11 +375,11 @@ private fun buildKaraokeWindow(
                 i == activeIdx -> SpanStyle(
                     color = activeColor,
                     background = activeBg,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                 )
                 i < activeIdx -> SpanStyle(
                     color = spokenColor,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Normal,
                 )
                 else -> SpanStyle(
                     color = upcomingColor,

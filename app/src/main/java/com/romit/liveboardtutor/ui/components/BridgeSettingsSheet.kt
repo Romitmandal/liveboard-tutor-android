@@ -46,10 +46,9 @@ import com.romit.liveboardtutor.data.BridgePreferences
 import com.romit.liveboardtutor.data.BridgeStatus
 import com.romit.liveboardtutor.data.LessonRepository
 import com.romit.liveboardtutor.data.ServerRunState
+import com.romit.liveboardtutor.data.ThemeMode
 import com.romit.liveboardtutor.ui.AppIcons
-import com.romit.liveboardtutor.ui.theme.AmberWarn
-import com.romit.liveboardtutor.ui.theme.EmeraldAccent
-import com.romit.liveboardtutor.ui.theme.RoseError
+import com.romit.liveboardtutor.ui.theme.LocalBoardPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -58,11 +57,13 @@ import kotlinx.coroutines.withContext
 fun BridgeSettingsSheet(
     bridgeStatus: BridgeStatus,
     bridgeEnabled: Boolean,
+    themeMode: ThemeMode,
     diagramsFolderUri: String?,
     diagramsFolderLabel: String,
     autoPlayOnDraw: Boolean,
     repository: LessonRepository,
     onDismiss: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
     onToggleBridge: (Boolean) -> Unit,
     onApplyPort: (Int) -> Unit,
     onPickDiagramsFolder: () -> Unit,
@@ -72,6 +73,7 @@ fun BridgeSettingsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalBoardPalette.current
     val clipboard = LocalClipboardManager.current
 
     var portInput by remember(bridgeStatus.port) { mutableStateOf(bridgeStatus.port.toString()) }
@@ -85,9 +87,9 @@ fun BridgeSettingsSheet(
     }
 
     val statusColor = when (bridgeStatus.state) {
-        ServerRunState.RUNNING -> EmeraldAccent
-        ServerRunState.STARTING -> AmberWarn
-        ServerRunState.ERROR -> RoseError
+        ServerRunState.RUNNING -> palette.successGreen
+        ServerRunState.STARTING -> palette.warnStatus
+        ServerRunState.ERROR -> palette.warningTerracotta
         ServerRunState.STOPPED -> colorScheme.outline
     }
 
@@ -212,6 +214,41 @@ fun BridgeSettingsSheet(
                     )
                 }
                 Switch(checked = autoPlayOnDraw, onCheckedChange = onToggleAutoPlay)
+            }
+
+            // Anti-LED matte board theme selector (persisted in BridgePreferences)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Board Theme",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.onSurface,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        val selected = mode == themeMode
+                        if (selected) {
+                            Button(
+                                onClick = { onSelectTheme(mode) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(mode.displayName)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onSelectTheme(mode) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(mode.displayName)
+                            }
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(color = colorScheme.outlineVariant)

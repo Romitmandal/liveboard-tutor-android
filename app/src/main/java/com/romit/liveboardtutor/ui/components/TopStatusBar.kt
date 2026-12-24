@@ -34,9 +34,7 @@ import com.romit.liveboardtutor.data.BridgeStatus
 import com.romit.liveboardtutor.data.ServerRunState
 import com.romit.liveboardtutor.data.ThemeMode
 import com.romit.liveboardtutor.ui.AppIcons
-import com.romit.liveboardtutor.ui.theme.AmberWarn
-import com.romit.liveboardtutor.ui.theme.EmeraldAccent
-import com.romit.liveboardtutor.ui.theme.RoseError
+import com.romit.liveboardtutor.ui.theme.LocalBoardPalette
 
 @Composable
 fun TopStatusBar(
@@ -52,19 +50,23 @@ fun TopStatusBar(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val palette = LocalBoardPalette.current
     val accentColor by animateColorAsState(
         targetValue = when (bridgeStatus.state) {
-            ServerRunState.RUNNING -> EmeraldAccent
-            ServerRunState.STARTING -> AmberWarn
-            ServerRunState.ERROR -> RoseError
+            ServerRunState.RUNNING -> palette.successGreen
+            ServerRunState.STARTING -> palette.warnStatus
+            ServerRunState.ERROR -> palette.warningTerracotta
             ServerRunState.STOPPED -> colorScheme.outline
         },
         label = "bridgeStatusColor",
     )
     val themeIcon = when (themeMode) {
-        ThemeMode.SYSTEM -> AppIcons.AutoTheme
-        ThemeMode.LIGHT -> AppIcons.Sun
-        ThemeMode.DARK -> AppIcons.Moon
+        ThemeMode.WARM_PAPER -> AppIcons.Moon
+        ThemeMode.MATTE_SLATE -> AppIcons.Sun
+    }
+    val themeContentDesc = when (themeMode) {
+        ThemeMode.WARM_PAPER -> "Switch to Matte Slate"
+        ThemeMode.MATTE_SLATE -> "Switch to Warm Paper"
     }
     val thumbOffset by animateDpAsState(
         targetValue = if (bridgeEnabled) 10.dp else 0.dp,
@@ -170,7 +172,7 @@ fun TopStatusBar(
             ) {
                 Icon(
                     imageVector = themeIcon,
-                    contentDescription = "Switch theme",
+                    contentDescription = themeContentDesc,
                     tint = colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(if (compactMode) 16.dp else 18.dp),
                 )

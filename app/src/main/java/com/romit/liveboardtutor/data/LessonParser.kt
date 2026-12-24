@@ -134,10 +134,16 @@ object LessonParser {
         val steps = ArrayList<LessonStep>(stepsArray.length())
         val persistedSteps = JSONArray()
 
+        val defaultDwellMs = if (root.has("dwellMs") && !root.isNull("dwellMs")) {
+            root.optLong("dwellMs", DEFAULT_DWELL_MS).coerceIn(0L, 10_000L)
+        } else {
+            DEFAULT_DWELL_MS
+        }
+
         for (i in 0 until stepsArray.length()) {
             val stepObj = stepsArray.optJSONObject(i) ?: continue
             val cleanStepJson = JSONObject(stepObj.toString())
-            steps.add(parseStep(stepObj, cleanStepJson, i, pendingAudio))
+            steps.add(parseStep(stepObj, cleanStepJson, i, pendingAudio, defaultDwellMs))
             persistedSteps.put(cleanStepJson)
         }
 
@@ -162,6 +168,7 @@ object LessonParser {
         cleanStepJson: JSONObject,
         index: Int,
         pendingAudio: MutableList<PendingAudioAsset>?,
+        defaultDwellMs: Long = DEFAULT_DWELL_MS,
     ): LessonStep {
         val stepId = stepObj.optString("id", "step_${index + 1}").ifBlank { "step_${index + 1}" }
         val label = stepObj.optString("label", "Step ${index + 1}").ifBlank { "Step ${index + 1}" }
@@ -193,6 +200,11 @@ object LessonParser {
                 (stepObj.optDouble("durationSec", 0.0) * 1000.0).toLong().takeIf { it > 0L }
             else -> null
         }
+        val dwellMs = if (stepObj.has("dwellMs") && !stepObj.isNull("dwellMs")) {
+            stepObj.optLong("dwellMs", defaultDwellMs).coerceIn(0L, 10_000L)
+        } else {
+            defaultDwellMs
+        }
         val clearPrevious = stepObj.optBoolean("clearPrevious", false)
         val isDoubt = stepObj.optBoolean("isDoubt", false)
         val words = parseWords(stepObj.optJSONArray("words"))
@@ -210,6 +222,7 @@ object LessonParser {
             narration = narration,
             audioFile = audioFile,
             durationMs = durationMs,
+            dwellMs = dwellMs,
             clearPrevious = clearPrevious,
             isDoubt = isDoubt,
             words = words,
@@ -268,7 +281,7 @@ object LessonParser {
         val y2 = obj.optDouble("y2", (y + h).toDouble()).toFloat()
 
         val text = obj.optStringOrNull("text") ?: obj.optStringOrNull("label")
-        val colorHex = obj.optString("color", "#4F46E5").ifBlank { "#4F46E5" }
+        val colorHex = obj.optString("color", "#2F5D8C").ifBlank { "#2F5D8C" }
         val fillColorHex = obj.optStringOrNull("fillColor") ?: obj.optStringOrNull("fill")
         val strokeWidth = obj.optDouble("strokeWidth", 3.2).toFloat().coerceIn(1f, 14f)
         val fontSizeSp = obj.optDoubleOrNull("fontSize")?.toFloat()?.coerceIn(8f, 48f)
@@ -287,6 +300,7 @@ object LessonParser {
         val startMs = obj.optLongOrNull("startMs")?.takeIf { it >= 0L }
         val endMs = obj.optLongOrNull("endMs")?.takeIf { it >= 0L }
         val triggerWord = obj.optStringOrNull("triggerWord")
+        val speechAnchor = parseSpeechAnchor(obj)
 
         return BoardElement(
             id = id,
@@ -313,7 +327,27 @@ object LessonParser {
             startMs = startMs,
             endMs = endMs,
             triggerWord = triggerWord,
+            speechAnchor = speechAnchor,
         )
+    }
+
+    private fun parseSpeechAnchor(obj: JSONObject): SpeechAnchor? {
+        if (!obj.has("speechAnchor") || obj.isNull("speechAnchor")) return null
+        val anchorObj = obj.optJSONObject("speechAnchor")
+        if (anchorObj != null) {
+            val startWord = anchorObj.optStringOrNull("startWord")
+                ?: anchorObj.optStringOrNull("start")
+                ?: anchorObj.optStringOrNull("word")
+            val endWord = anchorObj.optStringOrNull("endWord")
+                ?: anchorObj.optStringOrNull("end")
+            return if (startWord != null || endWord != null) {
+                SpeechAnchor(startWord = startWord, endWord = endWord)
+            } else {
+                null
+            }
+        }
+        val rawStr = obj.optStringOrNull("speechAnchor")
+        return rawStr?.let { SpeechAnchor(startWord = it, endWord = null) }
     }
 
     private fun parsePoints(array: JSONArray?): List<NormalizedPoint> {
@@ -341,7 +375,7 @@ object LessonParser {
         return list
     }
 
-    fun parseColor(hex: String?, fallback: Color = Color(0xFF4F46E5)): Color {
+    fun parseColor(hex: String?, fallback: Color = Color(0xFF2F5D8C)): Color {
         if (hex.isNullOrBlank()) return fallback
         return try {
             Color(android.graphics.Color.parseColor(hex.trim()))

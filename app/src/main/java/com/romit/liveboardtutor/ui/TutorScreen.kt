@@ -46,6 +46,7 @@ fun TutorScreen(
     repository: LessonRepository,
     controller: TutorController,
     onCycleTheme: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
     onSetAutoPlayOnDraw: (Boolean) -> Unit,
     onToggleBridge: (Boolean) -> Unit,
     onRestartBridge: (Int) -> Unit,
@@ -120,6 +121,9 @@ fun TutorScreen(
                     currentPositionMs = uiState.currentPositionMs,
                     durationMs = uiState.durationMs,
                     isPlaying = uiState.isPlaying,
+                    isDwelling = uiState.isDwelling,
+                    clockRevision = uiState.clockRevision,
+                    clockProvider = { controller.clockAnchor },
                     diagramsFolderUri = diagramsFolderUri,
                     repository = repository,
                     modifier = Modifier
@@ -148,11 +152,13 @@ fun TutorScreen(
         BridgeSettingsSheet(
             bridgeStatus = bridgeStatus,
             bridgeEnabled = bridgeEnabled,
+            themeMode = themeMode,
             diagramsFolderUri = diagramsFolderUri,
             diagramsFolderLabel = diagramsFolderLabel,
             autoPlayOnDraw = localAutoPlay,
             repository = repository,
             onDismiss = { showBridgeSheet = false },
+            onSelectTheme = onSelectTheme,
             onToggleBridge = { enable ->
                 onToggleBridge(enable)
                 coroutineScope.launch {

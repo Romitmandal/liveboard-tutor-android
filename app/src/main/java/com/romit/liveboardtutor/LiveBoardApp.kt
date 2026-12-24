@@ -33,7 +33,7 @@ class LiveBoardApp : Application() {
     private val _diagramsFolderLabel = MutableStateFlow(BridgePreferences.DEFAULT_DIAGRAMS_LABEL)
     val diagramsFolderLabel: StateFlow<String> = _diagramsFolderLabel.asStateFlow()
 
-    private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
+    private val _themeMode = MutableStateFlow(ThemeMode.WARM_PAPER)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
     override fun onCreate() {
@@ -71,9 +71,8 @@ class LiveBoardApp : Application() {
 
     fun cycleThemeMode(): ThemeMode {
         val next = when (_themeMode.value) {
-            ThemeMode.SYSTEM -> ThemeMode.LIGHT
-            ThemeMode.LIGHT -> ThemeMode.DARK
-            ThemeMode.DARK -> ThemeMode.SYSTEM
+            ThemeMode.WARM_PAPER -> ThemeMode.MATTE_SLATE
+            ThemeMode.MATTE_SLATE -> ThemeMode.WARM_PAPER
         }
         setThemeMode(next)
         return next

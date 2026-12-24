@@ -3,6 +3,6 @@
     <style name="Theme.LiveBoardTutor" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowBackground">#0B0F17</item>
+        <item name="android:windowBackground">#242B2E</item>
     </style>
 </resources>

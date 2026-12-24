@@ -2,14 +2,16 @@ package com.romit.liveboardtutor.data
 
 import android.content.Context
 
-enum class ThemeMode {
-    SYSTEM,
-    LIGHT,
-    DARK;
+enum class ThemeMode(val displayName: String) {
+    WARM_PAPER("Warm Paper"),
+    MATTE_SLATE("Matte Slate");
 
     companion object {
-        fun fromName(name: String?): ThemeMode =
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: SYSTEM
+        fun fromName(name: String?): ThemeMode = when (name?.trim()?.uppercase()) {
+            "MATTE_SLATE", "DARK" -> MATTE_SLATE
+            "WARM_PAPER", "LIGHT", "SYSTEM" -> WARM_PAPER
+            else -> WARM_PAPER
+        }
     }
 }
 
@@ -29,7 +31,7 @@ class BridgePreferences(context: Context) {
         }
 
     var themeMode: ThemeMode
-        get() = ThemeMode.fromName(prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name))
+        get() = ThemeMode.fromName(prefs.getString(KEY_THEME_MODE, ThemeMode.WARM_PAPER.name))
         set(value) {
             prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
         }
