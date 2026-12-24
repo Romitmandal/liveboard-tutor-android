@@ -174,7 +174,7 @@ class TutorController(
             val state = _uiState.value
             val clamped = fraction.coerceIn(0f, 1f)
             val duration = state.durationMs.coerceAtLeast(1L)
-            virtualElapsedMs = clamped * duration
+            virtualElapsedMs = (clamped * duration).toDouble()
             if (state.usingAudioFile) {
                 mediaPlayer?.let { mp ->
                     runCatching { mp.seekTo((clamped * mp.duration.coerceAtLeast(1)).toInt()) }
@@ -351,7 +351,7 @@ class TutorController(
         releaseMediaPlayer()
         val state = _uiState.value
         val progress = state.stepProgress.coerceIn(0f, 1f)
-        virtualElapsedMs = progress * durationMs
+        virtualElapsedMs = (progress * durationMs).toDouble()
         _uiState.value = state.copy(
             currentStepIndex = stepIndex,
             usingAudioFile = false,
